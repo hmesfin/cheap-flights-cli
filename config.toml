@@ -1,0 +1,27 @@
+# Flight Ticket Finder Configuration
+
+[app]
+default_origin = "MSP"
+flexible_days = 3
+max_stops = 2
+layover_limit_minutes = 300
+
+[database]
+path = "/data/flight_tickets.db"
+timeout_seconds = 30
+
+[api]
+timeout_seconds = 10
+max_retries = 3
+retry_delay_seconds = 1
+cache_ttl_seconds = 3600
+
+[scheduler]
+enabled = true
+days_of_week = ["tuesday", "wednesday"]
+hour = 8
+minute = 0
+
+[output]
+table_format = "simple"
+show_currency = "USD"

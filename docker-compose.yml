@@ -1,0 +1,26 @@
+services:
+  flight-finder:
+    build: .
+    image: flight-finder:latest
+    container_name: flight-finder
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+      - ./config.toml:/app/config.toml:ro
+    restart: unless-stopped
+
+  # Weekly scheduled checks (Tue/Wed at 8am)
+  scheduler:
+    build: .
+    image: flight-finder:latest
+    container_name: flight-finder-scheduler
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+      - ./config.toml:/app/config.toml:ro
+    restart: unless-stopped
+    command: ["python", "-m", "flight_tickets.scheduler"]
+    environment:
+      - SCHEDULER_ENABLED=true
