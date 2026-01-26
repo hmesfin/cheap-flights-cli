@@ -8,6 +8,7 @@ from flight_tickets.api.serpapi import SerpApiClient
 from flight_tickets.config import get_config, get_settings
 from flight_tickets.prompts import FlightPrompts, PromptResult, print_error, print_info, print_results
 from flight_tickets.search import SearchParams, search_flights
+from flight_tickets.scheduler import Scheduler
 from flight_tickets.tracking import PriceTracker
 
 logger = logging.getLogger(__name__)
@@ -242,6 +243,48 @@ def main() -> int:
             destination = sys.argv[3]
             departure_date = date.fromisoformat(sys.argv[4])
             show_price_history(origin, destination, departure_date)
+            return 0
+        elif cmd == "schedule":
+            # Run scheduled price check jobs
+            scheduler = Scheduler()
+            if not scheduler.should_run_today():
+                print(f"[dim]Scheduler not configured to run today[/dim]")
+                return 0
+
+            print(f"[bold cyan]Running scheduled price checks...[/bold cyan]")
+            results = scheduler.run_all_scheduled_jobs()
+
+            if not results:
+                print("[dim]No scheduled jobs configured[/dim]")
+                return 0
+
+            print(f"\n[bold]Results:[/bold]")
+            for job_name, success in results.items():
+                status = "[green]✓[/green]" if success else "[red]✗[/red]"
+                print(f"  {status} {job_name}")
+
+            return 0
+        elif cmd == "check":
+            # Run a one-off price check
+            if len(sys.argv) < 3:
+                print("Usage: python -m flight_tickets.cli check <origin> <destination> [YYYY-MM-DD]")
+                return 1
+            origin = sys.argv[2]
+            destination = sys.argv[3]
+            departure_date = None
+            if len(sys.argv) >= 4:
+                departure_date = date.fromisoformat(sys.argv[4])
+
+            from flight_tickets.scheduler import JobRunner
+
+            runner = JobRunner()
+            success = runner.run_price_check_job(origin, destination, departure_date)
+
+            if success:
+                print(f"[green]Price check complete for {origin} → {destination}[/green]")
+            else:
+                print(f"[yellow]Price check skipped or failed[/yellow]")
+
             return 0
 
     try:
