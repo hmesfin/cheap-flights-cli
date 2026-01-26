@@ -193,9 +193,18 @@ def validate_secrets() -> list[str]:
     Returns:
         List of validation errors. Empty if all valid.
     """
+    from pydantic_core import ValidationError as CoreValidationError
+
     errors = []
     try:
         get_settings()
-    except (ValueError, Exception) as e:
+    except ValueError as e:
+        errors.append(str(e))
+    except CoreValidationError as e:
+        # Extract the actual error message from pydantic validation error
+        for error in e.errors():
+            if "msg" in error:
+                errors.append(error["msg"])
+    except Exception as e:
         errors.append(str(e))
     return errors

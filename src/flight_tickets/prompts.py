@@ -99,7 +99,6 @@ class FlightPrompts:
             f"{label.capitalize()} airport code:",
             choices=self._get_airport_choices(exclude=exclude),
             validate=self._validate_airport_code,
-            style="default",
         ).ask()
 
         return code
@@ -335,7 +334,7 @@ class FlightPrompts:
 
         return max_stops, max_price_cents
 
-    async def run_search_flow(self) -> PromptResult:
+    def run_search_flow(self) -> PromptResult:
         """Run the complete search prompt flow.
 
         Returns:

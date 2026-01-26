@@ -177,6 +177,17 @@ class SerpApiClient(FlightAPIClient):
                 if not isinstance(price, (int, float)):
                     continue
 
+                # SerpApi typically returns price in cents (e.g., 15600 = $156.00)
+                # But sometimes returns in dollars (e.g., 491 = $491)
+                # Use heuristic: if < 10000, assume dollars; otherwise cents
+                price_value = int(price) if isinstance(price, int) else int(float(price))
+                if price_value < 10000:
+                    # Likely in dollars (e.g., 491 = $491.00)
+                    price_cents = price_value * 100
+                else:
+                    # Likely in cents (e.g., 15600 = $156.00)
+                    price_cents = price_value
+
                 # Build airline name from flights
                 segments = flight.get("flights", [])
                 if not segments:
@@ -212,7 +223,7 @@ class SerpApiClient(FlightAPIClient):
                 routes.append(
                     FlightRoute(
                         airline=airline,
-                        price_cents=int(price),
+                        price_cents=price_cents,
                         stops=stops,
                         duration_minutes=duration,
                         origin=origin,
