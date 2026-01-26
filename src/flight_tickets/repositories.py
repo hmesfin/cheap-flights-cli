@@ -325,6 +325,10 @@ class PriceAlertRepository:
             (price_history_id, previous_price_cents, new_price_cents, drop_cents, alerted_at)
             VALUES (?, ?, ?, ?, ?)
         """
+        # Format timestamp to match SQLite storage format
+        alerted_at = alert.alerted_at or datetime.utcnow()
+        timestamp_str = alerted_at.strftime("%Y-%m-%d %H:%M:%S")
+
         cursor = self.db.execute(
             sql,
             (
@@ -332,7 +336,7 @@ class PriceAlertRepository:
                 alert.previous_price_cents,
                 alert.new_price_cents,
                 alert.drop_cents,
-                alert.alerted_at or datetime.utcnow(),
+                timestamp_str,
             ),
         )
         alert.id = cursor.lastrowid
@@ -348,6 +352,9 @@ class PriceAlertRepository:
             List of recent price alerts.
         """
         since = datetime.utcnow() - timedelta(hours=hours)
+        # Use SQLite-compatible timestamp format
+        since_str = since.strftime("%Y-%m-%d %H:%M:%S")
+
         sql = """
             SELECT id, price_history_id, previous_price_cents, new_price_cents,
                    drop_cents, alerted_at
@@ -355,10 +362,14 @@ class PriceAlertRepository:
             WHERE alerted_at >= ?
             ORDER BY alerted_at DESC
         """
-        cursor = self.db.execute(sql, (since.isoformat(),))
+        cursor = self.db.execute(sql, (since_str,))
 
         alerts = []
         for row in cursor.fetchall():
+            # Parse SQLite timestamp format (YYYY-MM-DD HH:MM:SS)
+            alerted_at_str = row["alerted_at"]
+            alerted_at = datetime.strptime(alerted_at_str, "%Y-%m-%d %H:%M:%S")
+
             alerts.append(
                 PriceAlert(
                     id=row["id"],
@@ -366,7 +377,7 @@ class PriceAlertRepository:
                     previous_price_cents=row["previous_price_cents"],
                     new_price_cents=row["new_price_cents"],
                     drop_cents=row["drop_cents"],
-                    alerted_at=datetime.fromisoformat(row["alerted_at"]),
+                    alerted_at=alerted_at,
                 )
             )
         return alerts
