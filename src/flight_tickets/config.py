@@ -21,9 +21,31 @@ class AppSettings(BaseModel):
 class DatabaseSettings(BaseModel):
     """Database settings from config file."""
 
-    path: str = "/data/flight_tickets.db"
+    path: str = ""
     timeout_seconds: int = 30
     wal_mode: bool = True
+
+    def get_resolved_path(self) -> str:
+        """Get the actual database path to use.
+
+        Checks environment variable DATABASE_PATH first, then config path,
+        then falls back to sensible defaults.
+
+        Returns:
+            Database file path.
+        """
+        # Environment variable override
+        if env_path := os.getenv("DATABASE_PATH"):
+            return env_path
+
+        # Configured path
+        if self.path:
+            return self.path
+
+        # Defaults: local path for dev, /data for Docker
+        if Path("/app/config.toml").exists():
+            return "/data/flight_tickets.db"
+        return "flight_tickets.db"
 
 
 class ApiSettings(BaseModel):

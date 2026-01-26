@@ -17,7 +17,7 @@ class Database:
             db_path: Path to the database file. If None, uses config.
         """
         config = get_config()
-        self._db_path = Path(db_path or config.database.path)
+        self._db_path = Path(db_path or config.database.get_resolved_path())
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._connection: sqlite3.Connection | None = None
 
