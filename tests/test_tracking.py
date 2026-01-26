@@ -1,0 +1,198 @@
+"""Tests for price tracking service."""
+
+from datetime import date, datetime
+
+import pytest
+
+from flight_tickets.api.client import FlightRoute
+from flight_tickets.db import Database
+from flight_tickets.models import PriceAlert, PriceHistory
+from flight_tickets.repositories import PriceAlertRepository, PriceHistoryRepository
+from flight_tickets.schema import init_schema
+from flight_tickets.search import SearchParams
+from flight_tickets.tracking import PriceTracker, _make_route_signature
+
+
+class TestMakeRouteSignature:
+    """Test route signature generation."""
+
+    def test_one_way_signature(self):
+        """Test signature for one-way route."""
+        sig = _make_route_signature("MSP", "JFK", date(2025, 2, 24), None)
+        assert sig == "MSP-JFK-2025-02-24"
+
+    def test_round_trip_signature(self):
+        """Test signature for round-trip route."""
+        sig = _make_route_signature("MSP", "JFK", date(2025, 2, 24), date(2025, 3, 3))
+        assert sig == "MSP-JFK-2025-02-24-2025-03-03"
+
+
+class TestPriceTracker:
+    """Test PriceTracker service."""
+
+    @pytest.fixture
+    def tracker(self, tmp_path):
+        """Create a PriceTracker with test database."""
+        db_path = tmp_path / "test.db"
+        db = Database(str(db_path))
+        with db.connection:
+            init_schema(db.connection.cursor())
+        return PriceTracker(
+            history_repo=PriceHistoryRepository(db),
+            alert_repo=PriceAlertRepository(db),
+        )
+
+    @pytest.fixture
+    def sample_params(self):
+        """Sample search parameters."""
+        return SearchParams(
+            origin="MSP",
+            destination="JFK",
+            departure_date=date(2025, 2, 24),
+            return_date=None,
+            flexible_days=0,
+        )
+
+    @pytest.fixture
+    def sample_results(self):
+        """Sample flight results."""
+        return [
+            FlightRoute(
+                airline="Delta",
+                price_cents=15600,
+                stops=0,
+                duration_minutes=175,
+                origin="MSP",
+                destination="JFK",
+            ),
+            FlightRoute(
+                airline="United",
+                price_cents=18900,
+                stops=1,
+                duration_minutes=250,
+                origin="MSP",
+                destination="JFK",
+            ),
+        ]
+
+    def test_track_search_results_creates_history(self, tracker, sample_params, sample_results):
+        """Test tracking creates price history records."""
+        alerts = tracker.track_search_results(sample_params, sample_results)
+
+        # No alerts on first track (no previous history)
+        assert len(alerts) == 0
+
+        # Check history was created
+        history = tracker.get_price_history(
+            sample_params.origin,
+            sample_params.destination,
+            sample_params.departure_date,
+        )
+
+        assert len(history) == 2
+        airlines = {h.airline for h in history}
+        assert "Delta" in airlines
+        assert "United" in airlines
+
+    def test_track_search_results_detects_price_drop(self, tracker, sample_params):
+        """Test price drop detection."""
+        # First, track a higher price
+        high_price_results = [
+            FlightRoute(
+                airline="Delta",
+                price_cents=20000,
+                stops=0,
+                duration_minutes=175,
+                origin="MSP",
+                destination="JFK",
+            ),
+        ]
+        tracker.track_search_results(sample_params, high_price_results)
+
+        # Now track a lower price
+        low_price_results = [
+            FlightRoute(
+                airline="Delta",
+                price_cents=15000,
+                stops=0,
+                duration_minutes=175,
+                origin="MSP",
+                destination="JFK",
+            ),
+        ]
+        alerts = tracker.track_search_results(sample_params, low_price_results)
+
+        # Should have detected a $50 drop
+        assert len(alerts) == 1
+        assert alerts[0].drop_cents == 5000
+        assert alerts[0].previous_price_cents == 20000
+        assert alerts[0].new_price_cents == 15000
+
+    def test_track_search_results_no_drop_same_price(self, tracker, sample_params):
+        """Test no alert when price is the same."""
+        # Track the same price twice
+        results = [
+            FlightRoute(
+                airline="Delta",
+                price_cents=15600,
+                stops=0,
+                duration_minutes=175,
+                origin="MSP",
+                destination="JFK",
+            ),
+        ]
+        tracker.track_search_results(sample_params, results)
+
+        alerts = tracker.track_search_results(sample_params, results)
+        assert len(alerts) == 0
+
+    def test_get_price_history_empty(self, tracker):
+        """Test getting history for route with no data."""
+        history = tracker.get_price_history("MSP", "LAX", date(2025, 3, 1))
+        assert history == []
+
+    def test_get_price_history_sorted_by_lowest(self, tracker, sample_params, sample_results):
+        """Test price history is sorted by lowest price."""
+        tracker.track_search_results(sample_params, sample_results)
+
+        history = tracker.get_price_history(
+            sample_params.origin,
+            sample_params.destination,
+            sample_params.departure_date,
+        )
+
+        # Should be sorted by lowest_price_cents
+        prices = [h.lowest_price_cents for h in history]
+        assert prices == sorted(prices)
+
+    def test_get_recent_alerts(self, tracker, sample_params):
+        """Test getting recent alerts."""
+        # Create a price drop scenario
+        high_price = [
+            FlightRoute(
+                airline="Delta",
+                price_cents=20000,
+                stops=0,
+                duration_minutes=175,
+                origin="MSP",
+                destination="JFK",
+            ),
+        ]
+        tracker.track_search_results(sample_params, high_price)
+
+        low_price = [
+            FlightRoute(
+                airline="Delta",
+                price_cents=15000,
+                stops=0,
+                duration_minutes=175,
+                origin="MSP",
+                destination="JFK",
+            ),
+        ]
+        tracker.track_search_results(sample_params, low_price)
+
+        # Get recent alerts
+        alerts = tracker.get_recent_alerts(hours=24)
+        assert len(alerts) == 1
+        assert alerts[0].drop_cents == 5000

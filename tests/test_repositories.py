@@ -242,6 +242,31 @@ class TestPriceHistoryRepository:
         assert is_drop
         assert drop == 5_000
 
+    def test_get_history_for_route(self, repo):
+        """Test getting all history for a route."""
+        sig = "MSP-JFK-2025-02-24"
+
+        # Create multiple airline histories for same route
+        repo.get_or_create_history(sig, "Delta", 15_000)
+        repo.get_or_create_history(sig, "United", 18_000)
+        repo.get_or_create_history(sig, "American", 12_000)
+
+        # Get all history for route
+        histories = repo.get_history_for_route(sig)
+
+        assert len(histories) == 3
+        airlines = {h.airline for h in histories}
+        assert airlines == {"Delta", "United", "American"}
+
+        # Should be sorted by lowest price
+        prices = [h.lowest_price_cents for h in histories]
+        assert prices == [12_000, 15_000, 18_000]
+
+    def test_get_history_for_route_empty(self, repo):
+        """Test getting history for non-existent route."""
+        histories = repo.get_history_for_route("MSP-LAX-2025-03-01")
+        assert histories == []
+
 
 class TestPriceAlertRepository:
     """Tests for PriceAlertRepository."""

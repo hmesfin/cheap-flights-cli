@@ -299,6 +299,38 @@ class PriceHistoryRepository:
             return True, drop
         return False, 0
 
+    def get_history_for_route(self, route_signature: str) -> list[PriceHistory]:
+        """Get all price history for a route across all airlines.
+
+        Args:
+            route_signature: Route signature.
+
+        Returns:
+            List of price history records, sorted by lowest price.
+        """
+        sql = """
+            SELECT id, route_signature, airline, price_cents,
+                   first_seen_at, last_seen_at, lowest_price_cents
+            FROM price_history
+            WHERE route_signature = ?
+            ORDER BY lowest_price_cents ASC
+        """
+        cursor = self.db.execute(sql, (route_signature,))
+        rows = cursor.fetchall()
+
+        return [
+            PriceHistory(
+                id=row["id"],
+                route_signature=row["route_signature"],
+                airline=row["airline"],
+                price_cents=row["price_cents"],
+                first_seen_at=datetime.fromisoformat(row["first_seen_at"]),
+                last_seen_at=datetime.fromisoformat(row["last_seen_at"]),
+                lowest_price_cents=row["lowest_price_cents"],
+            )
+            for row in rows
+        ]
+
 
 class PriceAlertRepository:
     """Repository for price alert operations."""
