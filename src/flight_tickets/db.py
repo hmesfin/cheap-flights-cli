@@ -35,8 +35,24 @@ class Database:
             )
             self._connection.row_factory = sqlite3.Row
             self._enable_wal_mode()
+            self._init_tables()
 
         return self._connection
+
+    def _init_tables(self) -> None:
+        """Initialize database tables if they don't exist."""
+        from flight_tickets.schema import init_schema
+
+        cursor = self._connection.cursor()
+        try:
+            # Check if tables exist by checking for price_history
+            cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='price_history'"
+            )
+            if not cursor.fetchone():
+                init_schema(cursor)
+        finally:
+            cursor.close()
 
     def _enable_wal_mode(self) -> None:
         """Enable WAL (Write-Ahead Logging) mode for better concurrency."""

@@ -7,7 +7,9 @@ max_stops = 2
 layover_limit_minutes = 300
 
 [database]
-path = "/data/flight_tickets.db"
+# Leave empty to use default (flight_tickets.db in current directory)
+# Or set a custom path: path = "/path/to/database.db"
+path = ""
 timeout_seconds = 30
 
 [api]
