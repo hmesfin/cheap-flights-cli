@@ -243,8 +243,9 @@ class TestSerpApiClient:
     async def test_search_flights_api_error(
         self, serpapi_client, sample_serpapi_response, mocker
     ):
-        """Test handling of API errors."""
+        """Test handling of API rate limit errors."""
         import httpx
+        from flight_tickets.exceptions import RateLimitError
 
         mock_get = mocker.patch("httpx.AsyncClient.get")
 
@@ -255,6 +256,7 @@ class TestSerpApiClient:
         response = mocker.Mock(spec=Response)
         response.status_code = 429
         response.text = "Rate limit exceeded"
+        response.headers = {}  # Add headers for exception handling
 
         error = httpx.HTTPStatusError(
             "429 Client Error", request=request, response=response
@@ -263,14 +265,13 @@ class TestSerpApiClient:
         mock_get.return_value = response
         response.raise_for_status.side_effect = error
 
-        results = await serpapi_client.search_flights(
-            origin="MSP",
-            destination="JFK",
-            departure_date=date(2025, 2, 24),
-        )
-
-        # Should return empty list on error after retries exhausted
-        assert results == []
+        # Should raise RateLimitError for 429 status
+        with pytest.raises(RateLimitError):
+            await serpapi_client.search_flights(
+                origin="MSP",
+                destination="JFK",
+                departure_date=date(2025, 2, 24),
+            )
 
     async def test_autocomplete_airport(self, serpapi_client):
         """Test airport autocomplete (not supported)."""
@@ -309,22 +310,23 @@ class TestSerpApiClient:
     async def test_exponential_backoff_retry(
         self, serpapi_client, mocker
     ):
-        """Test exponential backoff on retry."""
+        """Test exponential backoff on retry for server errors."""
         import httpx
 
         mock_get = mocker.patch("httpx.AsyncClient.get")
         mock_sleep = mocker.patch("flight_tickets.api.serpapi._async_sleep")
 
-        # Create proper HTTPStatusError for first call
+        # Create proper HTTPStatusError for first call (503 triggers retry)
         request = mocker.Mock()
         request.url = "https://serpapi.com/search"
 
         response_fail = mocker.Mock(spec=Response)
-        response_fail.status_code = 429
-        response_fail.text = "Rate limit exceeded"
+        response_fail.status_code = 503  # Service Unavailable - triggers retry
+        response_fail.text = "Service unavailable"
+        response_fail.headers = {}
 
         error = httpx.HTTPStatusError(
-            "429 Client Error", request=request, response=response_fail
+            "503 Server Error", request=request, response=response_fail
         )
 
         response_success = mocker.Mock(spec=Response)
@@ -335,20 +337,25 @@ class TestSerpApiClient:
         }
         response_success.raise_for_status = mocker.Mock()
 
+        # First call fails with 503, second succeeds
         mock_get.side_effect = [
             error,
             response_success,
         ]
 
-        await serpapi_client.search_flights(
-            origin="MSP",
-            destination="JFK",
-            departure_date=date(2025, 2, 24),
-        )
+        # Call _request directly - should succeed after retry
+        result = await serpapi_client._request({
+            "departure_id": "MSP",
+            "arrival_id": "JFK",
+            "outbound_date": "2025-02-24",
+            "type": "2",
+        })
 
-        # Should have retried once
+        # Should have gotten the success response
+        assert result == {"best_flights": [], "other_flights": []}
+        # Should have called get twice (initial + retry)
         assert mock_get.call_count == 2
-        # Should have slept with exponential backoff
+        # Should have slept with exponential backoff once
         assert mock_sleep.call_count == 1
 
     async def test_parse_duration_minutes(self):

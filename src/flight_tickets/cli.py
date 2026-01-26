@@ -6,6 +6,15 @@ from datetime import date
 
 from flight_tickets.api.serpapi import SerpApiClient
 from flight_tickets.config import get_config, get_settings
+from flight_tickets.exceptions import (
+    APIError,
+    AirportCodeError,
+    AuthenticationError,
+    DateError,
+    NoResultsError,
+    RateLimitError,
+    ValidationError,
+)
 from flight_tickets.prompts import FlightPrompts, PromptResult, print_error, print_info, print_results
 from flight_tickets.search import SearchParams, search_flights
 from flight_tickets.scheduler import Scheduler
@@ -294,9 +303,24 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\n\n[yellow]Interrupted.[/yellow]")
         return 0
+    except AuthenticationError:
+        print_error("Invalid API key. Please check your SERPAPI_API_KEY.")
+        return 1
+    except RateLimitError as e:
+        wait_min = e.retry_after / 60 if e.retry_after else 1
+        print_error(f"API rate limit exceeded. Please wait {wait_min:.0f} minutes and try again.")
+        return 1
+    except APIError as e:
+        print_error(f"API error: {e.message}")
+        if e.details and "response_body" in e.details:
+            logger.debug(f"API response: {e.details['response_body']}")
+        return 1
+    except (AirportCodeError, DateError, ValidationError) as e:
+        print_error(str(e))
+        return 1
     except Exception as e:
         logger.exception("Unexpected error")
-        print_error(f"An error occurred: {e}")
+        print_error(f"An unexpected error occurred: {e}")
         return 1
 
 

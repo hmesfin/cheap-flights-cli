@@ -8,6 +8,7 @@ import httpx
 
 from flight_tickets.api.cache import get_cache
 from flight_tickets.api.client import Airport, FlightAPIClient, FlightRoute
+from flight_tickets.exceptions import APIError, AuthenticationError, RateLimitError
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,35 @@ class SerpApiClient(FlightAPIClient):
 
                     return data
                 except httpx.HTTPStatusError as e:
-                    if e.response.status_code in (429, 500, 502, 503, 504):
+                    # Rate limit
+                    if e.response.status_code == 429:
+                        retry_after = None
+                        if "Retry-After" in e.response.headers:
+                            try:
+                                retry_after = int(e.response.headers["Retry-After"])
+                            except (ValueError, KeyError):
+                                pass
+                        raise RateLimitError(
+                            f"API rate limit exceeded",
+                            retry_after=retry_after,
+                        ) from e
+
+                    # Authentication error
+                    if e.response.status_code == 401:
+                        raise AuthenticationError(
+                            "Invalid API key - check your credentials"
+                        ) from e
+
+                    # Other client errors - don't retry
+                    if 400 <= e.response.status_code < 500:
+                        raise APIError(
+                            f"API request failed: {e.response.status_code}",
+                            status_code=e.response.status_code,
+                            response_body=e.response.text[:1000],
+                        ) from e
+
+                    # Server errors - retry
+                    if e.response.status_code in (500, 502, 503, 504):
                         if attempt < retries:
                             backoff = initial_backoff * (2**attempt)
                             logger.warning(
@@ -110,7 +139,12 @@ class SerpApiClient(FlightAPIClient):
                             )
                             await _async_sleep(backoff)
                             continue
-                    raise
+                    raise APIError(
+                        f"API error: {e.response.status_code}",
+                        status_code=e.response.status_code,
+                        response_body=e.response.text[:1000],
+                    ) from e
+
                 except httpx.TimeoutException as e:
                     if attempt < retries:
                         backoff = initial_backoff * (2**attempt)
@@ -119,7 +153,7 @@ class SerpApiClient(FlightAPIClient):
                         )
                         await _async_sleep(backoff)
                         continue
-                    raise
+                    raise APIError(f"API request timed out after {self._timeout}s") from e
 
     async def search_flights(
         self,
