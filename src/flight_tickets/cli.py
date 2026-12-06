@@ -4,47 +4,66 @@ import asyncio
 import logging
 from datetime import date
 
+from rich import print
+from rich.console import Console
+from rich.table import Table
+
 from flight_tickets.api.serpapi import SerpApiClient
 from flight_tickets.config import get_config, get_settings
+from flight_tickets.details import details_loop
 from flight_tickets.exceptions import (
-    APIError,
     AirportCodeError,
+    APIError,
     AuthenticationError,
     DateError,
-    NoResultsError,
     RateLimitError,
     ValidationError,
 )
-from flight_tickets.prompts import FlightPrompts, PromptResult, print_error, print_info, print_results
-from flight_tickets.search import SearchParams, search_flights
-from flight_tickets.scheduler import Scheduler
-from flight_tickets.tracking import PriceTracker
+from flight_tickets.prompts import (
+    FlightPrompts,
+    print_error,
+    print_info,
+    print_results,
+)
+from flight_tickets.scheduler import JobRunner, Scheduler
+from flight_tickets.search import SearchParams, _get_date_range, get_price_stats, search_flights
+from flight_tickets.tracked import TrackedSearchRepository
+from flight_tickets.tracking import PriceTracker, _make_route_signature
 
 logger = logging.getLogger(__name__)
 
 
-async def run_search(params: SearchParams, track: bool = False) -> tuple[list, list]:
+def make_client() -> SerpApiClient | None:
+    """Build the configured API client, or None if the provider isn't supported."""
+    settings = get_settings()
+    config = get_config()
+    if settings.api_provider != "serpapi":
+        print_error(f"API provider '{settings.api_provider}' not yet implemented")
+        return None
+    return SerpApiClient(
+        api_key=settings.serpapi_api_key,
+        timeout=config.api.timeout_seconds,
+        cache_ttl_seconds=config.api.cache_ttl_seconds,
+    )
+
+
+async def run_search(
+    params: SearchParams,
+    track: bool = False,
+    client: SerpApiClient | None = None,
+) -> tuple[list, list]:
     """Execute flight search and display results.
 
     Args:
         params: Search parameters.
-        track: Whether to track results for price history.
+        track: Whether to save the search and record its prices.
+        client: API client; built from settings when omitted.
 
     Returns:
         Tuple of (results, alerts) where alerts are PriceAlert objects.
     """
-    settings = get_settings()
-    config = get_config()
-
-    # Create API client
-    if settings.api_provider == "serpapi":
-        client = SerpApiClient(
-            api_key=settings.serpapi_api_key,
-            timeout=config.api.timeout_seconds,
-            cache_ttl_seconds=config.api.cache_ttl_seconds,
-        )
-    else:
-        print_error(f"API provider '{settings.api_provider}' not yet implemented")
+    client = client or make_client()
+    if client is None:
         return [], []
 
     print_info(f"Searching {params.origin} → {params.destination}...")
@@ -62,8 +81,6 @@ async def run_search(params: SearchParams, track: bool = False) -> tuple[list, l
     )
 
     # Show price stats
-    from flight_tickets.search import get_price_stats
-
     stats = get_price_stats(results)
     if stats["count"] > 0:
         print(f"\n[dim]Price range: ${stats['min'] / 100:.2f} - ${stats['max'] / 100:.2f} | "
@@ -71,17 +88,19 @@ async def run_search(params: SearchParams, track: bool = False) -> tuple[list, l
 
     # Track results if requested
     alerts = []
+    if track:
+        tracked = TrackedSearchRepository().save(params)
+        print(f"\n[dim]Tracking this search (id {tracked.id}); "
+              f"`schedule` will re-check it.[/dim]")
     if track and results:
         tracker = PriceTracker()
         alerts = tracker.track_search_results(params, results)
 
         if alerts:
-            print(f"\n[bold green]Price Alerts:[/bold green]")
+            print("\n[bold green]Price Alerts:[/bold green]")
             for alert in alerts:
                 print(f"  • ${alert.drop_cents / 100:.2f} drop on {alert.previous_price_cents / 100:.2f} → "
                       f"${alert.new_price_cents / 100:.2f}")
-        else:
-            print("\n[dim]Search results saved for tracking.[/dim]")
 
     return results, alerts
 
@@ -124,11 +143,23 @@ def interactive_search() -> None:
     # Ask if user wants to track
     track = ask_to_track() if result.params else False
 
+    client = make_client()
+    if client is None:
+        return
+
     # Run search (async - use asyncio.run() here)
-    asyncio.run(run_search(result.params, track=track))
+    results, _ = asyncio.run(run_search(result.params, track=track, client=client))
+
+    if results:
+        details_loop(results, result.params, client)
 
 
-def show_price_history(origin: str, destination: str, departure_date: date) -> None:
+def show_price_history(
+    origin: str,
+    destination: str,
+    departure_date: date,
+    return_date: date | None = None,
+) -> None:
     """Show price history for a route.
 
     Args:
@@ -137,7 +168,7 @@ def show_price_history(origin: str, destination: str, departure_date: date) -> N
         departure_date: Departure date.
     """
     tracker = PriceTracker()
-    history = tracker.get_price_history(origin, destination, departure_date)
+    history = tracker.get_price_history(origin, destination, departure_date, return_date)
 
     if not history:
         print(f"\n[dim]No price history found for {origin} → {destination} on {departure_date}[/dim]")
@@ -146,7 +177,6 @@ def show_price_history(origin: str, destination: str, departure_date: date) -> N
     print(f"\n[bold]Price History: {origin} → {destination} on {departure_date}[/bold]")
     print("[dim](Best prices tracked across searches)[/dim]\n")
 
-    from rich.table import Table
 
     table = Table(show_header=True, header_style="bold magenta")
     table.add_column("Airline", style="cyan")
@@ -164,10 +194,61 @@ def show_price_history(origin: str, destination: str, departure_date: date) -> N
             h.last_seen_at.strftime("%Y-%m-%d %H:%M"),
         )
 
-    from rich.console import Console
 
     console = Console()
     console.print(table)
+
+
+def show_tracked() -> None:
+    """Show each tracked search with current and lowest prices per date pair."""
+    tracked = TrackedSearchRepository().list_active()
+    if not tracked:
+        print("\n[dim]No tracked searches. Run a search and choose to save it.[/dim]")
+        return
+
+    tracker = PriceTracker()
+    console = Console()
+    for t in tracked:
+        p = t.params
+        filters = []
+        if p.max_stops is not None:
+            filters.append("nonstop" if p.max_stops == 0 else f"≤{p.max_stops} stops")
+        if p.max_price_cents is not None:
+            filters.append(f"≤${p.max_price_cents / 100:,.0f}")
+        trip = f"{p.departure_date} → {p.return_date}" if p.return_date else str(p.departure_date)
+        console.print(
+            f"\n[bold cyan][{t.id}] {p.origin} → {p.destination}[/bold cyan] "
+            f"{trip} ±{p.flexible_days}d"
+            + (f" [dim]({', '.join(filters)})[/dim]" if filters else "")
+        )
+
+        table = Table(show_header=True, header_style="bold magenta")
+        table.add_column("Dates")
+        table.add_column("Airline", style="cyan")
+        table.add_column("Current", justify="right")
+        table.add_column("Lowest", justify="right", style="green bold")
+        table.add_column("Last checked", style="dim")
+
+        for dep, ret in _get_date_range(p.departure_date, p.return_date, p.flexible_days):
+            sig = _make_route_signature(p.origin, p.destination, dep, ret)
+            dates = f"{dep:%b %d} – {ret:%b %d}" if ret else f"{dep:%b %d}"
+            for h in tracker.history_repo.get_history_for_route(sig):
+                current = f"${h.price_cents / 100:,.2f}"
+                if h.price_cents > h.lowest_price_cents:
+                    current = f"[yellow]{current}[/yellow]"
+                table.add_row(
+                    dates,
+                    h.airline,
+                    current,
+                    f"${h.lowest_price_cents / 100:,.2f}",
+                    h.last_seen_at.strftime("%Y-%m-%d %H:%M"),
+                )
+                dates = ""
+
+        if table.row_count:
+            console.print(table)
+        else:
+            console.print("[dim]  No prices recorded yet.[/dim]")
 
 
 def show_recent_alerts(hours: int = 24) -> None:
@@ -185,7 +266,6 @@ def show_recent_alerts(hours: int = 24) -> None:
 
     print(f"\n[bold]Price Alerts (last {hours} hours)[/bold]\n")
 
-    from rich.table import Table
 
     table = Table(show_header=True, header_style="bold green")
     table.add_column("Drop", justify="right", style="green bold")
@@ -201,7 +281,6 @@ def show_recent_alerts(hours: int = 24) -> None:
             alert.alerted_at.strftime("%Y-%m-%d %H:%M") if alert.alerted_at else "N/A",
         )
 
-    from rich.console import Console
 
     console = Console()
     console.print(table)
@@ -229,8 +308,11 @@ def main() -> int:
     # Now configure logging (settings are validated)
     logging.basicConfig(
         level=get_settings().log_level,
-        format="%(message)s",
+        format="%(asctime)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M",
     )
+    # httpx logs full request URLs at INFO, and SerpAPI URLs carry the API key.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     print("[dim]Flight Ticket Finder v0.1.0[/dim]")
     print(f"[dim]API Provider: {get_settings().api_provider}[/dim]")
@@ -246,28 +328,42 @@ def main() -> int:
             return 0
         elif cmd == "history":
             if len(sys.argv) < 5:
-                print("Usage: python -m flight_tickets.cli history <origin> <destination> <YYYY-MM-DD>")
+                print("Usage: python -m flight_tickets.cli history <origin> <destination> "
+                      "<YYYY-MM-DD> [return YYYY-MM-DD]")
                 return 1
-            origin = sys.argv[2]
-            destination = sys.argv[3]
+            origin = sys.argv[2].upper()
+            destination = sys.argv[3].upper()
             departure_date = date.fromisoformat(sys.argv[4])
-            show_price_history(origin, destination, departure_date)
+            return_date = date.fromisoformat(sys.argv[5]) if len(sys.argv) > 5 else None
+            show_price_history(origin, destination, departure_date, return_date)
             return 0
+        elif cmd == "tracked":
+            show_tracked()
+            return 0
+        elif cmd == "untrack":
+            if len(sys.argv) < 3 or not sys.argv[2].isdigit():
+                print("Usage: python -m flight_tickets.cli untrack <id>  (ids from `tracked`)")
+                return 1
+            if TrackedSearchRepository().delete(int(sys.argv[2])):
+                print(f"[green]Stopped tracking search {sys.argv[2]}[/green]")
+                return 0
+            print(f"[yellow]No tracked search with id {sys.argv[2]}[/yellow]")
+            return 1
         elif cmd == "schedule":
             # Run scheduled price check jobs
             scheduler = Scheduler()
             if not scheduler.should_run_today():
-                print(f"[dim]Scheduler not configured to run today[/dim]")
+                print("[dim]Scheduler not configured to run today[/dim]")
                 return 0
 
-            print(f"[bold cyan]Running scheduled price checks...[/bold cyan]")
+            print("[bold cyan]Running scheduled price checks...[/bold cyan]")
             results = scheduler.run_all_scheduled_jobs()
 
             if not results:
                 print("[dim]No scheduled jobs configured[/dim]")
                 return 0
 
-            print(f"\n[bold]Results:[/bold]")
+            print("\n[bold]Results:[/bold]")
             for job_name, success in results.items():
                 status = "[green]✓[/green]" if success else "[red]✗[/red]"
                 print(f"  {status} {job_name}")
@@ -275,16 +371,14 @@ def main() -> int:
             return 0
         elif cmd == "check":
             # Run a one-off price check
-            if len(sys.argv) < 3:
+            if len(sys.argv) < 4:
                 print("Usage: python -m flight_tickets.cli check <origin> <destination> [YYYY-MM-DD]")
                 return 1
-            origin = sys.argv[2]
-            destination = sys.argv[3]
+            origin = sys.argv[2].upper()
+            destination = sys.argv[3].upper()
             departure_date = None
-            if len(sys.argv) >= 4:
+            if len(sys.argv) > 4:
                 departure_date = date.fromisoformat(sys.argv[4])
-
-            from flight_tickets.scheduler import JobRunner
 
             runner = JobRunner()
             success = runner.run_price_check_job(origin, destination, departure_date)
@@ -292,7 +386,7 @@ def main() -> int:
             if success:
                 print(f"[green]Price check complete for {origin} → {destination}[/green]")
             else:
-                print(f"[yellow]Price check skipped or failed[/yellow]")
+                print("[yellow]Price check skipped or failed[/yellow]")
 
             return 0
 

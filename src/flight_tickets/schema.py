@@ -55,6 +55,20 @@ CREATE TABLE IF NOT EXISTS job_locks (
     expires_at TIMESTAMP NOT NULL
 );
 
+-- Searches saved for scheduled re-checking
+CREATE TABLE IF NOT EXISTS tracked_searches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    origin TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    departure_date DATE NOT NULL,
+    return_date DATE,
+    flexible_days INTEGER NOT NULL DEFAULT 3,
+    max_stops INTEGER,
+    max_price_cents INTEGER,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(origin, destination, departure_date, return_date, flexible_days, max_stops, max_price_cents)
+);
+
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_search_dates ON flight_searches(departure_date, return_date);
 CREATE INDEX IF NOT EXISTS idx_offers_search ON flight_offers(search_id);
@@ -69,6 +83,7 @@ DROP TABLE IF EXISTS flight_searches;
 DROP TABLE IF EXISTS price_alerts;
 DROP TABLE IF EXISTS price_history;
 DROP TABLE IF EXISTS job_locks;
+DROP TABLE IF EXISTS tracked_searches;
 """
 
 

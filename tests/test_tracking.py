@@ -196,3 +196,73 @@ class TestPriceTracker:
         alerts = tracker.get_recent_alerts(hours=24)
         assert len(alerts) == 1
         assert alerts[0].drop_cents == 5000
+
+
+class TestFlexibleDateTracking:
+    """Regression: a flex-date search must not produce fake price drops."""
+
+    @pytest.fixture
+    def tracker(self, tmp_path):
+        db = Database(str(tmp_path / "test.db"))
+        yield PriceTracker(
+            history_repo=PriceHistoryRepository(db),
+            alert_repo=PriceAlertRepository(db),
+        )
+        db.close()
+
+    @pytest.fixture
+    def params(self):
+        return SearchParams(
+            origin="MSP",
+            destination="CUN",
+            departure_date=date(2026, 12, 27),
+            return_date=date(2027, 1, 3),
+            flexible_days=3,
+            max_stops=0,
+        )
+
+    def _route(self, price_cents: int, dep: date, ret: date) -> FlightRoute:
+        return FlightRoute(
+            airline="Delta",
+            price_cents=price_cents,
+            stops=0,
+            search_departure=dep,
+            search_return=ret,
+        )
+
+    def test_unchanged_prices_rerun_creates_no_alerts(self, tracker, params):
+        # Same airline, two itineraries on one date pair, cheapest first
+        # (search results are sorted by price).
+        results = [
+            self._route(42900, date(2026, 12, 27), date(2027, 1, 3)),
+            self._route(159200, date(2026, 12, 27), date(2027, 1, 3)),
+        ]
+        tracker.track_search_results(params, results)
+
+        alerts = tracker.track_search_results(params, results)
+
+        assert alerts == []
+        history = tracker.get_price_history(
+            "MSP", "CUN", date(2026, 12, 27), date(2027, 1, 3)
+        )
+        assert [(h.price_cents, h.lowest_price_cents) for h in history] == [
+            (42900, 42900)
+        ]
+
+    def test_each_date_pair_tracked_separately(self, tracker, params):
+        tracker.track_search_results(
+            params,
+            [
+                self._route(42900, date(2026, 12, 24), date(2026, 12, 31)),
+                self._route(61000, date(2026, 12, 27), date(2027, 1, 3)),
+            ],
+        )
+
+        dec27 = tracker.get_price_history(
+            "MSP", "CUN", date(2026, 12, 27), date(2027, 1, 3)
+        )
+        dec24 = tracker.get_price_history(
+            "MSP", "CUN", date(2026, 12, 24), date(2026, 12, 31)
+        )
+        assert [h.price_cents for h in dec27] == [61000]
+        assert [h.price_cents for h in dec24] == [42900]

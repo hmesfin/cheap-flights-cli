@@ -129,14 +129,21 @@ python -m flight_tickets.cli
 python -m flight_tickets.cli alerts
 python -m flight_tickets.cli alerts 48  # last 48 hours
 
-# Show price history for a route
+# Show tracked searches with current vs lowest price per date pair
+python -m flight_tickets.cli tracked
+
+# Stop tracking a search (id from `tracked`)
+python -m flight_tickets.cli untrack 1
+
+# Show price history for a route (add a return date for round trips)
 python -m flight_tickets.cli history MSP CUN 2025-03-15
+python -m flight_tickets.cli history MSP CUN 2025-03-15 2025-03-22
 
 # Run a one-off price check
 python -m flight_tickets.cli check MSP CUN
 python -m flight_tickets.cli check MSP CUN 2025-03-15
 
-# Run scheduled price checks (for cron)
+# Re-check every tracked search (for cron; only runs on [scheduler] days)
 python -m flight_tickets.cli schedule
 ```
 
@@ -204,8 +211,15 @@ Add to your crontab (`crontab -e`):
 
 ```bash
 # Check prices every Tuesday and Wednesday at 8 AM
-0 8 * * 2,3 cd /path/to/flight-finder && python -m flight_tickets.cli schedule
+0 8 * * 2,3 cd /path/to/flight-finder && /path/to/uv run python -m flight_tickets.cli schedule >> data/schedule.log 2>&1
 ```
+
+`schedule` re-runs every search you chose to save, with its original dates,
+flexible range and filters. Each run of a ±3-day search costs 7 API calls.
+
+After a search, enter a result's number to see its legs, flight numbers,
+layovers, aircraft and legroom. For round trips you can also fetch that
+flight's return options (1 extra API call).
 
 ### Using Docker Cron
 

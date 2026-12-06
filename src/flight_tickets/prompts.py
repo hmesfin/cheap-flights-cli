@@ -437,7 +437,11 @@ def print_results(
 
     table = Table(title=f"Found {len(results)} flight(s)")
 
+    show_dates = any(getattr(r, "search_departure", None) for r in results)
+
     table.add_column("#", style="dim", width=3)
+    if show_dates:
+        table.add_column("Dates")
     table.add_column("Airline", style="cyan")
     table.add_column("Stops", justify="center")
     table.add_column("Duration", justify="right")
@@ -457,7 +461,13 @@ def print_results(
         price_dollars = route.price_cents / 100
         price_str = f"${price_dollars:,.2f}"
 
-        table.add_row(str(i), route.airline, stops_str, duration, price_str)
+        dates = []
+        if show_dates and route.search_departure:
+            dates = [f"{route.search_departure:%b %d}"
+                     + (f" – {route.search_return:%b %d}" if route.search_return else "")]
+        elif show_dates:
+            dates = ["-"]
+        table.add_row(str(i), *dates, route.airline, stops_str, duration, price_str)
 
     console.print(table)
 

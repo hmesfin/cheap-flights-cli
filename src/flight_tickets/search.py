@@ -72,8 +72,8 @@ async def search_flights(
 
             # Annotate with actual departure date for sorting
             for route in routes:
-                route._search_departure = departure
-                route._search_return = return_date
+                route.search_departure = departure
+                route.search_return = return_date
 
             results.extend(routes)
             logger.debug(f"Found {len(routes)} routes for {departure}")

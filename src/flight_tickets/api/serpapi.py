@@ -1,7 +1,7 @@
 """SerpApi Google Flights API client implementation."""
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -111,7 +111,7 @@ class SerpApiClient(FlightAPIClient):
                             except (ValueError, KeyError):
                                 pass
                         raise RateLimitError(
-                            f"API rate limit exceeded",
+                            "API rate limit exceeded",
                             retry_after=retry_after,
                         ) from e
 
@@ -177,26 +177,9 @@ class SerpApiClient(FlightAPIClient):
         Returns:
             List of flight routes, sorted by price.
         """
-        routes = []
-
-        params = {
-            "departure_id": origin,
-            "arrival_id": destination,
-            "outbound_date": departure_date.isoformat(),
-            "type": "2" if return_date is None else "1",  # 2=one-way, 1=round-trip
-        }
-
-        if return_date:
-            params["return_date"] = return_date.isoformat()
-
-        if max_stops is not None:
-            # Map to SerpApi stops: 0=any, 1=nonstop, 2=1 stop max, 3=2 stops max
-            if max_stops == 0:
-                params["stops"] = "1"  # Nonstop only
-            elif max_stops == 1:
-                params["stops"] = "2"  # 1 stop or fewer
-            elif max_stops >= 2:
-                params["stops"] = "3"  # 2 stops or fewer
+        params = _build_search_params(
+            origin, destination, departure_date, return_date, max_stops
+        )
 
         try:
             data = await self._request(params)
@@ -204,76 +187,32 @@ class SerpApiClient(FlightAPIClient):
             logger.error(f"SerpApi error: {e.response.status_code} - {e.response.text}")
             return []
 
-        # Parse best_flights and other_flights
-        for flight in data.get("best_flights", []) + data.get("other_flights", []):
-            try:
-                price = flight.get("price", 0)
-                if not isinstance(price, (int, float)):
-                    continue
+        return _parse_flights(data, origin, destination)
 
-                # SerpApi typically returns price in cents (e.g., 15600 = $156.00)
-                # But sometimes returns in dollars (e.g., 491 = $491)
-                # Use heuristic: if < 10000, assume dollars; otherwise cents
-                price_value = int(price) if isinstance(price, int) else int(float(price))
-                if price_value < 10000:
-                    # Likely in dollars (e.g., 491 = $491.00)
-                    price_cents = price_value * 100
-                else:
-                    # Likely in cents (e.g., 15600 = $156.00)
-                    price_cents = price_value
+    async def get_return_flights(
+        self,
+        origin: str,
+        destination: str,
+        departure_date: date,
+        return_date: date,
+        departure_token: str,
+        max_stops: int | None = None,
+    ) -> list[FlightRoute]:
+        """Get return-leg options for one outbound flight (costs one API call).
 
-                # Build airline name from flights
-                segments = flight.get("flights", [])
-                if not segments:
-                    continue
+        Prices on the returned routes are round-trip totals.
+        """
+        params = _build_search_params(
+            origin, destination, departure_date, return_date, max_stops
+        )
+        params["departure_token"] = departure_token
+        try:
+            data = await self._request(params)
+        except httpx.HTTPStatusError as e:
+            logger.error(f"SerpApi error: {e.response.status_code} - {e.response.text}")
+            return []
 
-                airlines = set()
-                for seg in segments:
-                    airline = seg.get("airline", "")
-                    if airline:
-                        airlines.add(airline)
-
-                airline = ", ".join(sorted(airlines)) if airlines else "Multiple"
-
-                # Count stops
-                layovers = flight.get("layovers", [])
-                stops = len(layovers)
-
-                # Get duration
-                duration = _parse_duration_minutes(flight.get("total_duration"))
-
-                # Get times
-                departure_time = None
-                arrival_time = None
-                if segments:
-                    dep_airport = segments[0].get("departure_airport", {})
-                    if dep_airport:
-                        departure_time = dep_airport.get("time")
-
-                    arr_airport = segments[-1].get("arrival_airport", {})
-                    if arr_airport:
-                        arrival_time = arr_airport.get("time")
-
-                routes.append(
-                    FlightRoute(
-                        airline=airline,
-                        price_cents=price_cents,
-                        stops=stops,
-                        duration_minutes=duration,
-                        origin=origin,
-                        destination=destination,
-                        departure_time=departure_time,
-                        arrival_time=arrival_time,
-                        raw=flight,
-                    )
-                )
-            except (KeyError, TypeError, ValueError) as e:
-                logger.warning(f"Error parsing SerpApi flight: {e}")
-                continue
-
-        # Sort by price
-        routes.sort(key=lambda r: r.price_cents)
-        return routes
+        return _parse_flights(data, destination, origin)
 
     async def autocomplete_airport(self, query: str) -> list[Airport]:
         """Get airport suggestions using SerpApi.
@@ -326,3 +265,107 @@ async def _async_sleep(seconds: float) -> None:
     import asyncio
 
     await asyncio.sleep(seconds)
+
+
+def _build_search_params(
+    origin: str,
+    destination: str,
+    departure_date: date,
+    return_date: date | None,
+    max_stops: int | None,
+) -> dict[str, Any]:
+    """Google Flights query params shared by outbound and return searches."""
+    params = {
+        "departure_id": origin,
+        "arrival_id": destination,
+        "outbound_date": departure_date.isoformat(),
+        "type": "2" if return_date is None else "1",  # 2=one-way, 1=round-trip
+    }
+
+    if return_date:
+        params["return_date"] = return_date.isoformat()
+
+    if max_stops is not None:
+        # Map to SerpApi stops: 0=any, 1=nonstop, 2=1 stop max, 3=2 stops max
+        if max_stops == 0:
+            params["stops"] = "1"  # Nonstop only
+        elif max_stops == 1:
+            params["stops"] = "2"  # 1 stop or fewer
+        elif max_stops >= 2:
+            params["stops"] = "3"  # 2 stops or fewer
+
+    return params
+
+
+def _parse_flights(data: dict[str, Any], origin: str, destination: str) -> list[FlightRoute]:
+    """Turn best_flights/other_flights into FlightRoutes, cheapest first."""
+    routes = []
+    # Parse best_flights and other_flights
+    for flight in data.get("best_flights", []) + data.get("other_flights", []):
+        try:
+            price = flight.get("price", 0)
+            if not isinstance(price, (int, float)):
+                continue
+
+            # SerpApi typically returns price in cents (e.g., 15600 = $156.00)
+            # But sometimes returns in dollars (e.g., 491 = $491)
+            # Use heuristic: if < 10000, assume dollars; otherwise cents
+            price_value = int(price) if isinstance(price, int) else int(float(price))
+            if price_value < 10000:
+                # Likely in dollars (e.g., 491 = $491.00)
+                price_cents = price_value * 100
+            else:
+                # Likely in cents (e.g., 15600 = $156.00)
+                price_cents = price_value
+
+            # Build airline name from flights
+            segments = flight.get("flights", [])
+            if not segments:
+                continue
+
+            airlines = set()
+            for seg in segments:
+                airline = seg.get("airline", "")
+                if airline:
+                    airlines.add(airline)
+
+            airline = ", ".join(sorted(airlines)) if airlines else "Multiple"
+
+            # Count stops
+            layovers = flight.get("layovers", [])
+            stops = len(layovers)
+
+            # Get duration
+            duration = _parse_duration_minutes(flight.get("total_duration"))
+
+            # Get times
+            departure_time = None
+            arrival_time = None
+            if segments:
+                dep_airport = segments[0].get("departure_airport", {})
+                if dep_airport:
+                    departure_time = dep_airport.get("time")
+
+                arr_airport = segments[-1].get("arrival_airport", {})
+                if arr_airport:
+                    arrival_time = arr_airport.get("time")
+
+            routes.append(
+                FlightRoute(
+                    airline=airline,
+                    price_cents=price_cents,
+                    stops=stops,
+                    duration_minutes=duration,
+                    origin=origin,
+                    destination=destination,
+                    departure_time=departure_time,
+                    arrival_time=arrival_time,
+                    raw=flight,
+                )
+            )
+        except (KeyError, TypeError, ValueError) as e:
+            logger.warning(f"Error parsing SerpApi flight: {e}")
+            continue
+
+    routes.sort(key=lambda r: r.price_cents)
+    return routes

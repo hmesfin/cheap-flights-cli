@@ -49,31 +49,28 @@ class PriceTracker:
         alerts = []
         seen_at = datetime.utcnow()
 
+        # Flexible-date searches mix several date pairs, and one airline can
+        # have many itineraries per pair. Track only the cheapest per
+        # (date pair, airline) so runs compare like with like.
+        cheapest: dict[tuple[str, str], FlightRoute] = {}
         for route in results:
-            # Create route signature for tracking
+            departure = route.search_departure or params.departure_date
+            return_date = route.search_return or params.return_date
             route_sig = _make_route_signature(
-                params.origin,
-                params.destination,
-                params.departure_date,
-                params.return_date,
+                params.origin, params.destination, departure, return_date
             )
+            key = (route_sig, route.airline)
+            if key not in cheapest or route.price_cents < cheapest[key].price_cents:
+                cheapest[key] = route
 
-            # Check for price drop
+        for (route_sig, airline), route in cheapest.items():
             is_drop, drop_amount = self.history_repo.check_price_drop(
-                route_sig,
-                route.airline,
-                route.price_cents,
+                route_sig, airline, route.price_cents
             )
-
-            # Update or create price history
             history = self.history_repo.get_or_create_history(
-                route_sig,
-                route.airline,
-                route.price_cents,
-                seen_at,
+                route_sig, airline, route.price_cents, seen_at
             )
 
-            # Create alert if price dropped
             if is_drop and history.id:
                 alert = PriceAlert(
                     price_history_id=history.id,
@@ -85,8 +82,7 @@ class PriceTracker:
                 self.alert_repo.create_alert(alert)
                 alerts.append(alert)
                 logger.info(
-                    f"Price drop: {route.airline} {params.origin}→{params.destination} "
-                    f"dropped ${drop_amount / 100:.2f}"
+                    f"Price drop: {airline} {route_sig} dropped ${drop_amount / 100:.2f}"
                 )
 
         if alerts:

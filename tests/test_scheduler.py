@@ -1,8 +1,13 @@
 """Tests for scheduler service."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from unittest.mock import MagicMock
 
 import pytest
+
+from flight_tickets.api.client import FlightRoute
+from flight_tickets.search import SearchParams
+from flight_tickets.tracked import TrackedSearchRepository
 
 from flight_tickets.db import Database
 from flight_tickets.models import JobLock
@@ -120,37 +125,81 @@ class TestScheduler:
     """Tests for Scheduler."""
 
     @pytest.fixture
+    def tracked_repo(self, tmp_path):
+        """Tracked-search repo on a throwaway database."""
+        db = Database(str(tmp_path / "test.db"))
+        yield TrackedSearchRepository(db)
+        db.close()
+
+    @pytest.fixture
     def mock_runner(self):
         """Create a mock job runner."""
-        from unittest.mock import MagicMock
-
         runner = MagicMock()
-        runner.run_price_check_job.return_value = True
+        runner.run_search_job.return_value = True
         return runner
 
-    def test_should_run_today(self, mock_runner):
+    @pytest.fixture
+    def scheduler(self, mock_runner, tracked_repo):
+        return Scheduler(job_runner=mock_runner, tracked_repo=tracked_repo)
+
+    def test_should_run_today(self, scheduler):
         """Test checking if scheduler should run today."""
-        scheduler = Scheduler(job_runner=mock_runner)
 
         # We can't test the actual day check reliably,
         # but we can test the logic exists
         assert hasattr(scheduler, "should_run_today")
         assert callable(scheduler.should_run_today)
 
-    def test_get_scheduled_time(self, mock_runner):
+    def test_get_scheduled_time(self, scheduler):
         """Test getting scheduled run time."""
-        scheduler = Scheduler(job_runner=mock_runner)
         scheduled = scheduler.get_scheduled_time()
 
         assert scheduled is not None
         assert scheduled > datetime.now()
 
-    def test_run_all_scheduled_jobs_empty(self, mock_runner):
+    def test_run_all_scheduled_jobs_empty(self, scheduler):
         """Test running scheduled jobs when none configured."""
-        scheduler = Scheduler(job_runner=mock_runner)
         results = scheduler.run_all_scheduled_jobs()
 
         assert results == {}
+
+    def test_runs_saved_search_with_its_own_filters(
+        self, scheduler, mock_runner, tracked_repo
+    ):
+        """A saved round-trip nonstop search is re-run exactly as saved."""
+        dep = date.today() + timedelta(days=21)
+        saved = SearchParams(
+            origin="MSP",
+            destination="CUN",
+            departure_date=dep,
+            return_date=dep + timedelta(days=7),
+            flexible_days=3,
+            max_stops=0,
+        )
+        tracked_repo.save(saved)
+        tracked_repo.save(saved)  # saving twice must not double the work
+
+        results = scheduler.run_all_scheduled_jobs()
+
+        assert list(results.values()) == [True]
+        mock_runner.run_search_job.assert_called_once()
+        params, job_name = mock_runner.run_search_job.call_args.args
+        assert params == saved
+        assert job_name.startswith("price_check_MSP_CUN_")
+
+    def test_skips_searches_that_already_departed(
+        self, scheduler, mock_runner, tracked_repo
+    ):
+        tracked_repo.save(
+            SearchParams(
+                origin="MSP",
+                destination="CUN",
+                departure_date=date.today() - timedelta(days=1),
+            )
+        )
+
+        assert scheduler.run_all_scheduled_jobs() == {}
+        mock_runner.run_search_job.assert_not_called()
 
 
 class TestSchedulerIntegration:

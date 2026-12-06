@@ -32,6 +32,9 @@ class FlightRoute:
     arrival_time: str | None = None
     aircraft: str | None = None
     raw: dict[str, Any] | None = None
+    # Dates of the search that produced this route (set by flexible search)
+    search_departure: date | None = None
+    search_return: date | None = None
 
 
 class FlightAPIClient(ABC):

@@ -45,12 +45,9 @@ class Database:
 
         cursor = self._connection.cursor()
         try:
-            # Check if tables exist by checking for price_history
-            cursor.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='price_history'"
-            )
-            if not cursor.fetchone():
-                init_schema(cursor)
+            # Every statement is IF NOT EXISTS, so this also adds tables
+            # introduced after an existing database was created.
+            init_schema(cursor)
         finally:
             cursor.close()
 
