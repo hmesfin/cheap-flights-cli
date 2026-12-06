@@ -57,7 +57,7 @@ class PriceTracker:
             departure = route.search_departure or params.departure_date
             return_date = route.search_return or params.return_date
             route_sig = _make_route_signature(
-                params.origin, params.destination, departure, return_date
+                params.origin, params.destination, departure, return_date, params.max_stops
             )
             key = (route_sig, route.airline)
             if key not in cheapest or route.price_cents < cheapest[key].price_cents:
@@ -96,6 +96,7 @@ class PriceTracker:
         destination: str,
         departure_date: date_type,
         return_date: date_type | None = None,
+        max_stops: int | None = None,
     ) -> list[PriceHistory]:
         """Get price history for a route.
 
@@ -108,7 +109,9 @@ class PriceTracker:
         Returns:
             List of price history records, sorted by lowest price.
         """
-        route_sig = _make_route_signature(origin, destination, departure_date, return_date)
+        route_sig = _make_route_signature(
+            origin, destination, departure_date, return_date, max_stops
+        )
         return self.history_repo.get_history_for_route(route_sig)
 
     def get_recent_alerts(self, hours: int = 24) -> list[PriceAlert]:
@@ -128,6 +131,7 @@ def _make_route_signature(
     destination: str,
     departure: date_type,
     return_date: date_type | None,
+    max_stops: int | None = None,
 ) -> str:
     """Create a unique signature for a route.
 
@@ -140,6 +144,10 @@ def _make_route_signature(
     Returns:
         Route signature string.
     """
+    sig = f"{origin}-{destination}-{departure.isoformat()}"
     if return_date:
-        return f"{origin}-{destination}-{departure.isoformat()}-{return_date.isoformat()}"
-    return f"{origin}-{destination}-{departure.isoformat()}"
+        sig += f"-{return_date.isoformat()}"
+    # A stops filter changes which fares exist, so it gets its own history
+    if max_stops is not None:
+        sig += f"|stops<={max_stops}"
+    return sig

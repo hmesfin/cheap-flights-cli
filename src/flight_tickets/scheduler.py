@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from flight_tickets.api.serpapi import SerpApiClient
 from flight_tickets.config import get_config, get_settings
 from flight_tickets.repositories import JobLockRepository
-from flight_tickets.search import SearchParams, search_flights
+from flight_tickets.search import SearchParams, fetch_flights
 from flight_tickets.tracked import TrackedSearch, TrackedSearchRepository
 from flight_tickets.tracking import PriceTracker
 
@@ -84,7 +84,8 @@ class JobRunner:
                 cache_ttl_seconds=config.api.cache_ttl_seconds,
             )
 
-            results = asyncio.run(search_flights(params, api_client=client))
+            # Track every date pair unfiltered so stored prices stay current
+            results = asyncio.run(fetch_flights(params, api_client=client))
 
             if not results:
                 logger.warning(f"No results found for {job_name}")
@@ -164,6 +165,10 @@ class Scheduler:
         Returns:
             Dictionary mapping job names to success status.
         """
+        removed = self.tracked_repo.delete_expired()
+        if removed:
+            logger.info(f"Stopped tracking {removed} search(es) whose dates have passed")
+
         results: dict[str, bool] = {}
         for tracked in self._get_scheduled_jobs():
             logger.info(f"Running scheduled job: {tracked.job_name}")

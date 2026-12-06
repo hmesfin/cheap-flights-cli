@@ -38,7 +38,7 @@ def mock_serpapi_response():
     return {
         "best_flights": [
             {
-                "price": 17800,
+                "price": 178,
                 "airline": "Sun Country Airlines",
                 "flights": [
                     {
@@ -57,7 +57,7 @@ def mock_serpapi_response():
                 "total_duration": 247,
             },
             {
-                "price": 23800,
+                "price": 238,
                 "airline": "Delta",
                 "flights": [
                     {
@@ -105,7 +105,7 @@ class TestE2ESearchWorkflow:
             params = SearchParams(
                 origin="MSP",
                 destination="CUN",
-                departure_date=date_type(2025, 3, 15),
+                departure_date=date_type(2030, 3, 15),
                 return_date=None,
                 flexible_days=0,
                 max_stops=0,
@@ -151,7 +151,7 @@ class TestE2ESearchWorkflow:
         params = SearchParams(
             origin="MSP",
             destination="CUN",
-            departure_date=date_type(2025, 3, 15),
+            departure_date=date_type(2030, 3, 15),
             return_date=None,
             flexible_days=0,
         )
@@ -167,7 +167,7 @@ class TestE2ESearchWorkflow:
 
         # Check history was created
         history = history_repo.get_history_for_route(
-            f"MSP-CUN-2025-03-15"
+            "MSP-CUN-2030-03-15"
         )
         assert len(history) == len(results)
 
@@ -189,7 +189,7 @@ class TestE2ESearchWorkflow:
         params = SearchParams(
             origin="MSP",
             destination="CUN",
-            departure_date=date_type(2025, 3, 15),
+            departure_date=date_type(2030, 3, 15),
             return_date=None,
         )
 
@@ -240,7 +240,7 @@ class TestE2ESearchWorkflow:
             responses.append({
                 "best_flights": [
                     {
-                        "price": 15000 + (i * 1000),  # Varying prices
+                        "price": 150 + (i * 10),  # USD
                         "airline": "Delta",
                         "flights": [{
                             "airline": "Delta",
@@ -259,7 +259,7 @@ class TestE2ESearchWorkflow:
         params = SearchParams(
             origin="MSP",
             destination="CUN",
-            departure_date=date_type(2025, 3, 15),
+            departure_date=date_type(2030, 3, 15),
             return_date=None,
             flexible_days=1,
         )
@@ -351,7 +351,7 @@ class TestE2EPromptFlow:
         # Simulate user inputs
         origin = "MSP"
         destination = "CUN"
-        departure_date = date_type(2025, 3, 15)
+        departure_date = date_type(2030, 3, 15)
         return_date = None
         flexible_days = 0
         max_stops = None
@@ -371,7 +371,7 @@ class TestE2EPromptFlow:
         # Verify params are valid
         assert params.origin == "MSP"
         assert params.destination == "CUN"
-        assert params.departure_date == date_type(2025, 3, 15)
+        assert params.departure_date == date_type(2030, 3, 15)
         assert params.return_date is None
         assert params.flexible_days == 0
 
@@ -393,7 +393,7 @@ class TestE2EPromptFlow:
         params = SearchParams(
             origin="MSP",
             destination="CUN",
-            departure_date=date_type(2025, 3, 15),
+            departure_date=date_type(2030, 3, 15),
         )
         success = PromptResult(params=params)
         assert success.params == params
@@ -419,7 +419,7 @@ class TestPerformance:
         for i, airline in enumerate(airlines):
             # Vary prices enough to avoid deduplication grouping (grouped by $10 buckets)
             best_flights.append({
-                "price": 20000 + (i * 5000),  # $20000, $25000, $30000, $35000, $40000
+                "price": 200 + (i * 50),  # $200, $250, $300, $350, $400
                 "airline": airline,
                 "flights": [{
                     "airline": airline,
@@ -439,7 +439,7 @@ class TestPerformance:
         params = SearchParams(
             origin="MSP",
             destination="CUN",
-            departure_date=date_type(2025, 3, 15),
+            departure_date=date_type(2030, 3, 15),
         )
 
         import time
@@ -497,7 +497,7 @@ class TestIntegrationScenarios:
         client._request = AsyncMock(return_value={
             "best_flights": [
                 {
-                    "price": 35000,
+                    "price": 350,
                     "airline": "Delta",
                     "flights": [{
                         "airline": "Delta",
@@ -513,8 +513,8 @@ class TestIntegrationScenarios:
         params = SearchParams(
             origin="MSP",
             destination="CUN",
-            departure_date=date_type(2025, 3, 15),
-            return_date=date_type(2025, 3, 22),
+            departure_date=date_type(2030, 3, 15),
+            return_date=date_type(2030, 3, 22),
         )
 
         results = await search_flights(params, api_client=client)
@@ -534,7 +534,7 @@ class TestIntegrationScenarios:
         params = SearchParams(
             origin="MSP",
             destination="CUN",
-            departure_date=date_type(2025, 3, 15),
+            departure_date=date_type(2030, 3, 15),
         )
 
         # First search

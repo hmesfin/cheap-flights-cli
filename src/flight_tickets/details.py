@@ -3,12 +3,14 @@
 import asyncio
 from typing import Any
 
+import httpx
 from questionary import confirm, text
 from rich.console import Console
 from rich.table import Table
 
 from flight_tickets.api.client import FlightRoute
 from flight_tickets.api.serpapi import SerpApiClient
+from flight_tickets.exceptions import APIError
 from flight_tickets.prompts import SearchParams
 
 RETURN_OPTIONS_SHOWN = 3
@@ -113,7 +115,12 @@ def print_return_options(
     client: SerpApiClient, params: SearchParams, route: FlightRoute, console: Console
 ) -> None:
     """Fetch and show the cheapest return legs paired with this outbound flight."""
-    returns = asyncio.run(_fetch_returns(client, params, route))
+    try:
+        returns = asyncio.run(_fetch_returns(client, params, route))
+    except (APIError, httpx.HTTPError) as e:
+        # Keep the session alive so other results can still be opened
+        console.print(f"[yellow]Couldn't fetch return flights: {e}[/yellow]")
+        return
     if not returns:
         console.print("[yellow]No return flights came back for this outbound.[/yellow]")
         return
@@ -137,7 +144,7 @@ def details_loop(
     def _valid(value: str) -> bool | str:
         if value.strip() == "":
             return True
-        if value.strip().isdigit() and 1 <= int(value) <= len(results):
+        if value.strip().isdecimal() and 1 <= int(value) <= len(results):
             return True
         return f"Enter a number from 1 to {len(results)}, or press Enter to finish"
 

@@ -1,7 +1,8 @@
 """Saved searches that the scheduler re-runs."""
 
+import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from flight_tickets.db import Database
 from flight_tickets.prompts import SearchParams
@@ -21,7 +22,13 @@ class TrackedSearch:
         dates = p.departure_date.isoformat()
         if p.return_date:
             dates += f"_{p.return_date.isoformat()}"
-        return f"price_check_{p.origin}_{p.destination}_{dates}"
+        # id keeps searches that differ only by filters from colliding
+        return f"price_check_{self.id}_{p.origin}_{p.destination}_{dates}"
+
+    @property
+    def last_departure(self) -> date:
+        """Latest departure date in the flexible window."""
+        return self.params.departure_date + timedelta(days=self.params.flexible_days)
 
 
 class TrackedSearchRepository:
@@ -49,13 +56,26 @@ class TrackedSearchRepository:
         return TrackedSearch(id=cursor.lastrowid, params=params)
 
     def list_active(self, today: date | None = None) -> list[TrackedSearch]:
-        """Searches whose earliest possible departure hasn't passed yet."""
+        """Searches with at least one departure date in the window still ahead."""
         today = today or date.today()
         cursor = self.db.execute(
             "SELECT * FROM tracked_searches ORDER BY departure_date, id"
         )
         searches = [_from_row(row) for row in cursor.fetchall()]
-        return [s for s in searches if s.params.departure_date >= today]
+        return [s for s in searches if s.last_departure >= today]
+
+    def delete_expired(self, today: date | None = None) -> int:
+        """Remove searches whose whole flexible window is in the past."""
+        today = today or date.today()
+        cursor = self.db.execute(
+            "SELECT * FROM tracked_searches ORDER BY id"
+        )
+        expired = [
+            s.id for s in map(_from_row, cursor.fetchall()) if s.last_departure < today
+        ]
+        for search_id in expired:
+            self.delete(search_id)
+        return len(expired)
 
     def delete(self, search_id: int) -> bool:
         """Stop tracking a search."""
@@ -92,7 +112,7 @@ def _to_row(p: SearchParams) -> tuple:
     )
 
 
-def _from_row(row) -> TrackedSearch:
+def _from_row(row: sqlite3.Row) -> TrackedSearch:
     return TrackedSearch(
         id=row["id"],
         params=SearchParams(

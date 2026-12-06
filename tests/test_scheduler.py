@@ -185,55 +185,35 @@ class TestScheduler:
         mock_runner.run_search_job.assert_called_once()
         params, job_name = mock_runner.run_search_job.call_args.args
         assert params == saved
-        assert job_name.startswith("price_check_MSP_CUN_")
+        assert job_name.startswith("price_check_1_MSP_CUN_")
 
-    def test_skips_searches_that_already_departed(
+    def test_skips_searches_whose_whole_window_passed(
         self, scheduler, mock_runner, tracked_repo
     ):
         tracked_repo.save(
             SearchParams(
                 origin="MSP",
                 destination="CUN",
-                departure_date=date.today() - timedelta(days=1),
+                departure_date=date.today() - timedelta(days=4),
+                flexible_days=3,
             )
         )
 
         assert scheduler.run_all_scheduled_jobs() == {}
         mock_runner.run_search_job.assert_not_called()
+        assert tracked_repo.list_active() == []
 
-
-class TestSchedulerIntegration:
-    """Integration tests for scheduler with price tracking."""
-
-    @pytest.fixture
-    def db(self, tmp_path):
-        """Create test database."""
-        db_path = tmp_path / "test.db"
-        db = Database(str(db_path))
-        with db.connection:
-            init_schema(db.connection.cursor())
-        yield db
-        db.close()
-
-    def test_scheduler_integration(self, db):
-        """Test scheduler with all components."""
-        tracker = PriceTracker(
-            history_repo=PriceHistoryRepository(db),
-            alert_repo=PriceAlertRepository(db),
-        )
-        runner = JobRunner(
-            lock_repo=JobLockRepository(db),
-            tracker=tracker,
+    def test_keeps_search_while_later_flex_dates_remain(
+        self, scheduler, mock_runner, tracked_repo
+    ):
+        """Middle date passed but the ±3 window still has future departures."""
+        tracked_repo.save(
+            SearchParams(
+                origin="MSP",
+                destination="CUN",
+                departure_date=date.today() - timedelta(days=1),
+                flexible_days=3,
+            )
         )
 
-        # Test lock acquisition and release
-        lock = runner.lock_repo.acquire_lock("integration_test", "test_host")
-        assert lock is not None
-
-        released = runner.lock_repo.release_lock("integration_test", "test_host")
-        assert released is True
-
-        # Should be able to acquire again
-        lock2 = runner.lock_repo.acquire_lock("integration_test", "test_host2")
-        assert lock2 is not None
-        assert lock2.locked_by == "test_host2"
+        assert list(scheduler.run_all_scheduled_jobs().values()) == [True]

@@ -6,7 +6,6 @@ from datetime import date, timedelta
 from typing import Any
 
 from flight_tickets.api.client import FlightAPIClient, FlightRoute
-from flight_tickets.api.serpapi import SerpApiClient
 from flight_tickets.prompts import SearchParams
 
 logger = logging.getLogger(__name__)
@@ -23,7 +22,23 @@ async def search_flights(
         api_client: API client to use. If None, creates default.
 
     Returns:
-        List of flight routes, sorted by price.
+        Filtered, deduplicated flight routes, sorted by price.
+    """
+    raw = await fetch_flights(params, api_client)
+    return filter_results(params, raw)
+
+
+async def fetch_flights(
+    params: SearchParams,
+    api_client: FlightAPIClient | None = None,
+) -> list[FlightRoute]:
+    """Query every date pair in the flexible window, unfiltered.
+
+    Price tracking uses this so every (date pair, airline) price gets
+    recorded, including ones the display filters would hide.
+
+    Returns:
+        All routes across date pairs, sorted by price.
     """
     if api_client is None:
         # For now, we'd need API credentials from config
@@ -55,7 +70,7 @@ async def search_flights(
             return_date,
         )
 
-        if route_sig in searched_pairs:
+        if route_sig in searched_pairs or departure < date.today():
             continue
         searched_pairs.add(route_sig)
 
@@ -82,7 +97,14 @@ async def search_flights(
             logger.warning(f"Search failed for {departure}: {e}")
             continue
 
-    # Apply price filter if set
+    results.sort(key=lambda r: r.price_cents)
+    return results
+
+
+def filter_results(
+    params: SearchParams, results: list[FlightRoute]
+) -> list[FlightRoute]:
+    """Apply the max-price filter and collapse near-duplicates for display."""
     if params.max_price_cents is not None:
         results = [r for r in results if r.price_cents <= params.max_price_cents]
 

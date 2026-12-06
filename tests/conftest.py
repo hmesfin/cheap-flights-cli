@@ -5,12 +5,22 @@ from pathlib import Path
 
 import pytest
 
+from flight_tickets.api.cache import get_cache
+
 
 def pytest_configure(config):
     """Configure pytest before tests run."""
     # Set env var before any modules are imported. Settings skip .env when
     # this is set (see config.py), so the real .env is never read or moved.
     os.environ["PYTEST_RUNNING"] = "1"
+
+
+@pytest.fixture(autouse=True)
+def clear_response_cache():
+    """The API response cache is process-global; don't leak it across tests."""
+    get_cache().clear()
+    yield
+    get_cache().clear()
 
 
 @pytest.fixture

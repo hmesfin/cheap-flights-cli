@@ -77,13 +77,13 @@ class SerpApiClient(FlightAPIClient):
         Raises:
             httpx.HTTPStatusError: If all retries fail.
         """
-        # Check cache first
+        # One key (without api_key) for both cache get and set
+        cache_params = {**params, "engine": "google_flights"}
         if self._cache:
-            if cached_data := self._cache.get(params):
+            if cached_data := self._cache.get(cache_params):
                 return cached_data
 
-        params["api_key"] = self.api_key
-        params["engine"] = "google_flights"
+        params = {**cache_params, "api_key": self.api_key}
 
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             for attempt in range(retries + 1):
@@ -97,7 +97,6 @@ class SerpApiClient(FlightAPIClient):
 
                     # Cache successful response (without api_key)
                     if self._cache:
-                        cache_params = {k: v for k, v in params.items() if k != "api_key"}
                         self._cache.set(cache_params, data)
 
                     return data
@@ -206,12 +205,7 @@ class SerpApiClient(FlightAPIClient):
             origin, destination, departure_date, return_date, max_stops
         )
         params["departure_token"] = departure_token
-        try:
-            data = await self._request(params)
-        except httpx.HTTPStatusError as e:
-            logger.error(f"SerpApi error: {e.response.status_code} - {e.response.text}")
-            return []
-
+        data = await self._request(params)
         return _parse_flights(data, destination, origin)
 
     async def autocomplete_airport(self, query: str) -> list[Airport]:
@@ -307,16 +301,8 @@ def _parse_flights(data: dict[str, Any], origin: str, destination: str) -> list[
             if not isinstance(price, (int, float)):
                 continue
 
-            # SerpApi typically returns price in cents (e.g., 15600 = $156.00)
-            # But sometimes returns in dollars (e.g., 491 = $491)
-            # Use heuristic: if < 10000, assume dollars; otherwise cents
-            price_value = int(price) if isinstance(price, int) else int(float(price))
-            if price_value < 10000:
-                # Likely in dollars (e.g., 491 = $491.00)
-                price_cents = price_value * 100
-            else:
-                # Likely in cents (e.g., 15600 = $156.00)
-                price_cents = price_value
+            # SerpApi prices are whole units of the currency (USD by default)
+            price_cents = round(price * 100)
 
             # Build airline name from flights
             segments = flight.get("flights", [])

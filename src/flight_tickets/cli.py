@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import date
+from datetime import UTC, date
 
 from rich import print
 from rich.console import Console
@@ -26,7 +26,13 @@ from flight_tickets.prompts import (
     print_results,
 )
 from flight_tickets.scheduler import JobRunner, Scheduler
-from flight_tickets.search import SearchParams, _get_date_range, get_price_stats, search_flights
+from flight_tickets.search import (
+    SearchParams,
+    _get_date_range,
+    fetch_flights,
+    filter_results,
+    get_price_stats,
+)
 from flight_tickets.tracked import TrackedSearchRepository
 from flight_tickets.tracking import PriceTracker, _make_route_signature
 
@@ -69,7 +75,8 @@ async def run_search(
     print_info(f"Searching {params.origin} → {params.destination}...")
 
     # Run search
-    results = await search_flights(params, api_client=client)
+    raw_results = await fetch_flights(params, api_client=client)
+    results = filter_results(params, raw_results)
 
     # Display results
     print_results(
@@ -92,9 +99,9 @@ async def run_search(
         tracked = TrackedSearchRepository().save(params)
         print(f"\n[dim]Tracking this search (id {tracked.id}); "
               f"`schedule` will re-check it.[/dim]")
-    if track and results:
+    if track and raw_results:
         tracker = PriceTracker()
-        alerts = tracker.track_search_results(params, results)
+        alerts = tracker.track_search_results(params, raw_results)
 
         if alerts:
             print("\n[bold green]Price Alerts:[/bold green]")
@@ -230,7 +237,7 @@ def show_tracked() -> None:
         table.add_column("Last checked", style="dim")
 
         for dep, ret in _get_date_range(p.departure_date, p.return_date, p.flexible_days):
-            sig = _make_route_signature(p.origin, p.destination, dep, ret)
+            sig = _make_route_signature(p.origin, p.destination, dep, ret, p.max_stops)
             dates = f"{dep:%b %d} – {ret:%b %d}" if ret else f"{dep:%b %d}"
             for h in tracker.history_repo.get_history_for_route(sig):
                 current = f"${h.price_cents / 100:,.2f}"
@@ -241,7 +248,10 @@ def show_tracked() -> None:
                     h.airline,
                     current,
                     f"${h.lowest_price_cents / 100:,.2f}",
-                    h.last_seen_at.strftime("%Y-%m-%d %H:%M"),
+                    # Stored as naive UTC; show local time to match schedule.log
+                    h.last_seen_at.replace(tzinfo=UTC)
+                    .astimezone()
+                    .strftime("%Y-%m-%d %H:%M"),
                 )
                 dates = ""
 
@@ -333,8 +343,12 @@ def main() -> int:
                 return 1
             origin = sys.argv[2].upper()
             destination = sys.argv[3].upper()
-            departure_date = date.fromisoformat(sys.argv[4])
-            return_date = date.fromisoformat(sys.argv[5]) if len(sys.argv) > 5 else None
+            try:
+                departure_date = date.fromisoformat(sys.argv[4])
+                return_date = date.fromisoformat(sys.argv[5]) if len(sys.argv) > 5 else None
+            except ValueError as e:
+                print_error(f"{e}. Dates must be YYYY-MM-DD.")
+                return 1
             show_price_history(origin, destination, departure_date, return_date)
             return 0
         elif cmd == "tracked":
@@ -378,7 +392,11 @@ def main() -> int:
             destination = sys.argv[3].upper()
             departure_date = None
             if len(sys.argv) > 4:
-                departure_date = date.fromisoformat(sys.argv[4])
+                try:
+                    departure_date = date.fromisoformat(sys.argv[4])
+                except ValueError as e:
+                    print_error(f"{e}. Dates must be YYYY-MM-DD.")
+                    return 1
 
             runner = JobRunner()
             success = runner.run_price_check_job(origin, destination, departure_date)

@@ -45,7 +45,7 @@ def sample_serpapi_response():
                 ],
                 "layovers": [],
                 "total_duration": 255,
-                "price": 15600,  # $156.00 in cents
+                "price": 156,  # USD
             },
             {
                 "flights": [
@@ -88,7 +88,7 @@ def sample_serpapi_response():
                     }
                 ],
                 "total_duration": 375,
-                "price": 18900,  # $189.00 in cents
+                "price": 189,  # USD
             },
         ],
         "other_flights": [
@@ -112,7 +112,7 @@ def sample_serpapi_response():
                 ],
                 "layovers": [],
                 "total_duration": 200,
-                "price": 17500,  # $175.00 in cents
+                "price": 175,  # USD
             }
         ],
     }
@@ -139,7 +139,7 @@ class TestSerpApiClient:
         results = await serpapi_client.search_flights(
             origin="MSP",
             destination="JFK",
-            departure_date=date(2025, 2, 24),
+            departure_date=date(2030, 2, 24),
         )
 
         assert len(results) == 3
@@ -178,8 +178,8 @@ class TestSerpApiClient:
         results = await serpapi_client.search_flights(
             origin="MSP",
             destination="JFK",
-            departure_date=date(2025, 2, 24),
-            return_date=date(2025, 3, 3),
+            departure_date=date(2030, 2, 24),
+            return_date=date(2030, 3, 3),
         )
 
         assert len(results) == 3
@@ -199,7 +199,7 @@ class TestSerpApiClient:
         await serpapi_client.search_flights(
             origin="MSP",
             destination="JFK",
-            departure_date=date(2025, 2, 24),
+            departure_date=date(2030, 2, 24),
             max_stops=0,
         )
 
@@ -211,7 +211,7 @@ class TestSerpApiClient:
         await serpapi_client.search_flights(
             origin="MSP",
             destination="JFK",
-            departure_date=date(2025, 2, 24),
+            departure_date=date(2030, 2, 24),
             max_stops=1,
         )
 
@@ -235,7 +235,7 @@ class TestSerpApiClient:
         results = await serpapi_client.search_flights(
             origin="MSP",
             destination="JFK",
-            departure_date=date(2025, 2, 24),
+            departure_date=date(2030, 2, 24),
         )
 
         assert results == []
@@ -270,7 +270,7 @@ class TestSerpApiClient:
             await serpapi_client.search_flights(
                 origin="MSP",
                 destination="JFK",
-                departure_date=date(2025, 2, 24),
+                departure_date=date(2030, 2, 24),
             )
 
     async def test_autocomplete_airport(self, serpapi_client):

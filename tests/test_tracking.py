@@ -243,7 +243,7 @@ class TestFlexibleDateTracking:
 
         assert alerts == []
         history = tracker.get_price_history(
-            "MSP", "CUN", date(2026, 12, 27), date(2027, 1, 3)
+            "MSP", "CUN", date(2026, 12, 27), date(2027, 1, 3), max_stops=0
         )
         assert [(h.price_cents, h.lowest_price_cents) for h in history] == [
             (42900, 42900)
@@ -259,10 +259,25 @@ class TestFlexibleDateTracking:
         )
 
         dec27 = tracker.get_price_history(
-            "MSP", "CUN", date(2026, 12, 27), date(2027, 1, 3)
+            "MSP", "CUN", date(2026, 12, 27), date(2027, 1, 3), max_stops=0
         )
         dec24 = tracker.get_price_history(
-            "MSP", "CUN", date(2026, 12, 24), date(2026, 12, 31)
+            "MSP", "CUN", date(2026, 12, 24), date(2026, 12, 31), max_stops=0
         )
         assert [h.price_cents for h in dec27] == [61000]
         assert [h.price_cents for h in dec24] == [42900]
+
+    def test_stops_filter_gets_separate_history(self, tracker, params):
+        """Nonstop and any-stops searches for the same dates don't share rows."""
+        route = self._route(42900, date(2026, 12, 27), date(2027, 1, 3))
+        tracker.track_search_results(params, [route])  # nonstop search
+
+        any_stops = SearchParams(**{**params.__dict__, "max_stops": None})
+        tracker.track_search_results(
+            any_stops, [self._route(30000, date(2026, 12, 27), date(2027, 1, 3))]
+        )
+
+        nonstop = tracker.get_price_history(
+            "MSP", "CUN", date(2026, 12, 27), date(2027, 1, 3), max_stops=0
+        )
+        assert [h.lowest_price_cents for h in nonstop] == [42900]
