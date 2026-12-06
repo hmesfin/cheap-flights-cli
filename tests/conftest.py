@@ -8,25 +8,9 @@ import pytest
 
 def pytest_configure(config):
     """Configure pytest before tests run."""
-    # Set env var before any modules are imported
+    # Set env var before any modules are imported. Settings skip .env when
+    # this is set (see config.py), so the real .env is never read or moved.
     os.environ["PYTEST_RUNNING"] = "1"
-
-
-@pytest.fixture(autouse=True)
-def isolate_env(monkeypatch, tmp_path):
-    """Isolate tests from environment and .env file."""
-    # Temporarily hide .env file if it exists
-    env_path = Path(".env")
-    backup_path = tmp_path / ".env.backup"
-
-    if env_path.exists():
-        env_path.rename(backup_path)
-
-    yield
-
-    # Restore .env file
-    if backup_path.exists():
-        backup_path.rename(env_path)
 
 
 @pytest.fixture
