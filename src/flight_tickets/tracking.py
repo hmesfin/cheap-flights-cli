@@ -6,6 +6,7 @@ from datetime import datetime
 
 from flight_tickets.api.client import FlightRoute
 from flight_tickets.models import PriceAlert, PriceHistory
+from flight_tickets.price_details import PriceDetailsRepository
 from flight_tickets.repositories import (
     PriceAlertRepository,
     PriceHistoryRepository,
@@ -22,6 +23,7 @@ class PriceTracker:
         self,
         history_repo: PriceHistoryRepository | None = None,
         alert_repo: PriceAlertRepository | None = None,
+        details_repo: PriceDetailsRepository | None = None,
     ) -> None:
         """Initialize price tracker.
 
@@ -31,6 +33,8 @@ class PriceTracker:
         """
         self.history_repo = history_repo or PriceHistoryRepository()
         self.alert_repo = alert_repo or PriceAlertRepository()
+        # Same database as the history it points at
+        self.details_repo = details_repo or PriceDetailsRepository(self.history_repo.db)
 
     def track_search_results(
         self,
@@ -70,6 +74,8 @@ class PriceTracker:
             history = self.history_repo.get_or_create_history(
                 route_sig, airline, route.price_cents, seen_at
             )
+            if history.id and route.raw:
+                self.details_repo.save(history.id, route.raw, seen_at)
 
             if is_drop and history.id:
                 alert = PriceAlert(

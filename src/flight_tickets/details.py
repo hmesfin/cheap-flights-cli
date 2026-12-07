@@ -136,9 +136,13 @@ def print_return_options(
 
 
 def details_loop(
-    results: list[FlightRoute], params: SearchParams, client: SerpApiClient
+    results: list[tuple[FlightRoute, SearchParams]], client: SerpApiClient | None
 ) -> None:
-    """Let the user open results by number until they press Enter."""
+    """Let the user open results by number until they press Enter.
+
+    Each route carries the search it came from, so results from several
+    tracked searches can share one numbered list.
+    """
     console = Console()
 
     def _valid(value: str) -> bool | str:
@@ -154,10 +158,10 @@ def details_loop(
             return
 
         index = int(choice)
-        route = results[index - 1]
+        route, params = results[index - 1]
         print_route_details(route, index, console)
 
-        if params.return_date and (route.raw or {}).get("departure_token"):
+        if client and params.return_date and (route.raw or {}).get("departure_token"):
             want = confirm(
                 "Look up return flights for this one? (uses 1 API call)",
                 default=False,

@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS job_locks (
     expires_at TIMESTAMP NOT NULL
 );
 
+-- Full flight data behind each tracked price, so it can be opened later
+CREATE TABLE IF NOT EXISTS price_details (
+    price_history_id INTEGER PRIMARY KEY REFERENCES price_history(id) ON DELETE CASCADE,
+    flight_json TEXT NOT NULL,
+    updated_at TIMESTAMP NOT NULL
+);
+
 -- Searches saved for scheduled re-checking
 CREATE TABLE IF NOT EXISTS tracked_searches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,6 +87,7 @@ CREATE INDEX IF NOT EXISTS idx_locks_expires ON job_locks(expires_at);
 SQL_DROP_TABLES = """
 DROP TABLE IF EXISTS flight_offers;
 DROP TABLE IF EXISTS flight_searches;
+DROP TABLE IF EXISTS price_details;
 DROP TABLE IF EXISTS price_alerts;
 DROP TABLE IF EXISTS price_history;
 DROP TABLE IF EXISTS job_locks;

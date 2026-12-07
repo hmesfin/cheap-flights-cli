@@ -291,6 +291,12 @@ def _build_search_params(
     return params
 
 
+def route_from_raw(flight: dict[str, Any], origin: str, destination: str) -> FlightRoute | None:
+    """Rebuild a FlightRoute from one saved API flight."""
+    routes = _parse_flights({"best_flights": [flight]}, origin, destination)
+    return routes[0] if routes else None
+
+
 def _parse_flights(data: dict[str, Any], origin: str, destination: str) -> list[FlightRoute]:
     """Turn best_flights/other_flights into FlightRoutes, cheapest first."""
     routes = []

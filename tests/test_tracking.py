@@ -5,6 +5,7 @@ from datetime import date, datetime
 import pytest
 
 from flight_tickets.api.client import FlightRoute
+from flight_tickets.api.serpapi import route_from_raw
 from flight_tickets.db import Database
 from flight_tickets.models import PriceAlert, PriceHistory
 from flight_tickets.repositories import PriceAlertRepository, PriceHistoryRepository
@@ -281,3 +282,32 @@ class TestFlexibleDateTracking:
             "MSP", "CUN", date(2026, 12, 27), date(2027, 1, 3), max_stops=0
         )
         assert [h.lowest_price_cents for h in nonstop] == [42900]
+
+    def test_saved_details_follow_the_current_price(self, tracker, params):
+        """Details reopened later are the flight behind 'Current', as an API flight."""
+        dep, ret = date(2026, 12, 27), date(2027, 1, 3)
+
+        def api_flight(price: int, number: str) -> dict:
+            return {
+                "price": price,
+                "total_duration": 245,
+                "flights": [{"airline": "Delta", "flight_number": number}],
+                "departure_token": "tok",
+            }
+
+        def route(flight: dict) -> FlightRoute:
+            return FlightRoute(
+                airline="Delta", price_cents=flight["price"] * 100, stops=0,
+                search_departure=dep, search_return=ret, raw=flight,
+            )
+
+        tracker.track_search_results(params, [route(api_flight(429, "DL 1"))])
+        tracker.track_search_results(
+            params, [route(api_flight(399, "DL 2")), route(api_flight(450, "DL 3"))]
+        )
+
+        (history,) = tracker.get_price_history("MSP", "CUN", dep, ret, max_stops=0)
+        saved = tracker.details_repo.get(history.id)
+        reopened = route_from_raw(saved, "MSP", "CUN")
+        assert saved["flights"][0]["flight_number"] == "DL 2"
+        assert reopened.price_cents == history.price_cents == 39900

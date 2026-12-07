@@ -2,13 +2,15 @@
 
 import asyncio
 import logging
+import sys
 from datetime import UTC, date
+from typing import TYPE_CHECKING
 
 from rich import print
 from rich.console import Console
 from rich.table import Table
 
-from flight_tickets.api.serpapi import SerpApiClient
+from flight_tickets.api.serpapi import SerpApiClient, route_from_raw
 from flight_tickets.config import get_config, get_settings
 from flight_tickets.details import details_loop
 from flight_tickets.exceptions import (
@@ -35,6 +37,9 @@ from flight_tickets.search import (
 )
 from flight_tickets.tracked import TrackedSearchRepository
 from flight_tickets.tracking import PriceTracker, _make_route_signature
+
+if TYPE_CHECKING:
+    from flight_tickets.api.client import FlightRoute
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +163,7 @@ def interactive_search() -> None:
     results, _ = asyncio.run(run_search(result.params, track=track, client=client))
 
     if results:
-        details_loop(results, result.params, client)
+        details_loop([(r, result.params) for r in results], client)
 
 
 def show_price_history(
@@ -215,6 +220,8 @@ def show_tracked() -> None:
 
     tracker = PriceTracker()
     console = Console()
+    # Rows with saved flight data, numbered across all searches for the details prompt
+    openable: list[tuple[FlightRoute, SearchParams]] = []
     for t in tracked:
         p = t.params
         filters = []
@@ -230,6 +237,7 @@ def show_tracked() -> None:
         )
 
         table = Table(show_header=True, header_style="bold magenta")
+        table.add_column("#", style="dim", justify="right")
         table.add_column("Dates")
         table.add_column("Airline", style="cyan")
         table.add_column("Current", justify="right")
@@ -243,7 +251,16 @@ def show_tracked() -> None:
                 current = f"${h.price_cents / 100:,.2f}"
                 if h.price_cents > h.lowest_price_cents:
                     current = f"[yellow]{current}[/yellow]"
+                number = ""
+                flight = tracker.details_repo.get(h.id) if h.id else None
+                route = route_from_raw(flight, p.origin, p.destination) if flight else None
+                if route:
+                    # Saved flight is the one behind "Current"
+                    route.search_departure, route.search_return = dep, ret
+                    openable.append((route, p))
+                    number = str(len(openable))
                 table.add_row(
+                    number,
                     dates,
                     h.airline,
                     current,
@@ -259,6 +276,12 @@ def show_tracked() -> None:
             console.print(table)
         else:
             console.print("[dim]  No prices recorded yet.[/dim]")
+
+    if not openable:
+        console.print("\n[dim]Flight details are saved from the next price check on.[/dim]")
+        return
+    if sys.stdin.isatty():
+        details_loop(openable, make_client())
 
 
 def show_recent_alerts(hours: int = 24) -> None:
@@ -302,7 +325,6 @@ def main() -> int:
     Returns:
         Exit code (0 for success, 1 for error).
     """
-    import sys
 
     # Validate secrets first
     from flight_tickets.config import validate_secrets
@@ -437,6 +459,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    import sys
-
     sys.exit(main())
