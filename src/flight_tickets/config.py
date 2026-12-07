@@ -9,6 +9,18 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from tomli import load
 
 
+def app_home() -> Path:
+    """Folder holding .env, config.toml and the database.
+
+    FLIGHTS_HOME overrides it; otherwise $XDG_CONFIG_HOME/cheap-flights
+    (~/.config/cheap-flights). Fixed so the CLI works from any directory.
+    """
+    if env_home := os.getenv("FLIGHTS_HOME"):
+        return Path(env_home).expanduser()
+    config_root = os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(config_root) / "cheap-flights"
+
+
 class AppSettings(BaseModel):
     """Application settings from config file."""
 
@@ -38,14 +50,14 @@ class DatabaseSettings(BaseModel):
         if env_path := os.getenv("DATABASE_PATH"):
             return env_path
 
-        # Configured path
+        # Configured path (relative paths are relative to app_home)
         if self.path:
-            return self.path
+            return str(app_home() / Path(self.path).expanduser())
 
-        # Defaults: local path for dev, /data for Docker
+        # Defaults: /data for Docker, app_home otherwise
         if Path("/app/config.toml").exists():
             return "/data/flight_tickets.db"
-        return "flight_tickets.db"
+        return str(app_home() / "flight_tickets.db")
 
 
 class ApiSettings(BaseModel):
@@ -107,20 +119,17 @@ def _find_config_file() -> Path:
 
     Looks in the following locations:
     1. CONFIG_PATH environment variable
-    2. ./config.toml
-    3. /app/config.toml (Docker default)
-
-    Returns:
-        Path to the config file, or a default Path.
+    2. /app/config.toml (Docker)
+    3. app_home()/config.toml (may not exist; defaults apply then)
     """
     if env_path := os.getenv("CONFIG_PATH"):
         return Path(env_path)
 
-    for candidate in [Path("config.toml"), Path("/app/config.toml")]:
-        if candidate.exists():
-            return candidate
+    docker_config = Path("/app/config.toml")
+    if docker_config.exists():
+        return docker_config
 
-    return Path("/app/config.toml")
+    return app_home() / "config.toml"
 
 
 class Settings(BaseSettings):
@@ -129,7 +138,7 @@ class Settings(BaseSettings):
     # Computed class property to check PYTEST_RUNNING at import time
     model_config = SettingsConfigDict(
         env_prefix="",
-        env_file=None if "PYTEST_RUNNING" in os.environ else ".env",
+        env_file=None if "PYTEST_RUNNING" in os.environ else app_home() / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )

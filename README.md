@@ -32,9 +32,16 @@ uv sync
 1. Set up your environment:
 
 ```bash
-cp .env.example .env
-# Edit .env with your API keys
+mkdir -p ~/.config/cheap-flights
+cp .env.example ~/.config/cheap-flights/.env
+cp config.toml ~/.config/cheap-flights/
+# Edit ~/.config/cheap-flights/.env with your API keys
+uv tool install -e .   # puts `flight-finder` on your PATH
 ```
+
+`.env`, `config.toml` and the database live in `~/.config/cheap-flights`
+(override with `FLIGHTS_HOME`), so `flight-finder` works from any directory.
+For Docker Compose, symlink the repo's `.env` to that file.
 
 1. Run the CLI:
 
@@ -174,7 +181,8 @@ docker compose run --rm app python -m flight_tickets.cli check MSP CUN
 | `AMADEUS_CLIENT_ID` | Yes* | - | Amadeus client ID (*if using amadeus) |
 | `AMADEUS_CLIENT_SECRET` | Yes* | - | Amadeus secret (*if using amadeus) |
 | `LOG_LEVEL` | No | `INFO` | Logging level (DEBUG, INFO, WARNING, ERROR) |
-| `DATABASE_PATH` | No | `flight_tickets.db` | Path to SQLite database |
+| `DATABASE_PATH` | No | `~/.config/cheap-flights/flight_tickets.db` | Path to SQLite database |
+| `FLIGHTS_HOME` | No | `~/.config/cheap-flights` | Folder for `.env`, `config.toml` and the database |
 | `DEFAULT_ORIGIN` | No | `MSP` | Default origin airport |
 
 ### Config File
@@ -241,13 +249,13 @@ flight's return options (1 extra API call).
 
 ```toml
 [database]
-path = ""  # Uses local flight_tickets.db
+path = ""  # Uses ~/.config/cheap-flights/flight_tickets.db
 ```
 
 Or set the `DATABASE_PATH` environment variable:
 
 ```bash
-DATABASE_PATH=./flight_tickets.db python -m flight_tickets.cli
+DATABASE_PATH=~/flights.db flight-finder
 ```
 
 ### No Such Table: `price_history`
