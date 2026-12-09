@@ -32,8 +32,9 @@ class PriceTracker:
             alert_repo: Price alert repository.
         """
         self.history_repo = history_repo or PriceHistoryRepository()
-        self.alert_repo = alert_repo or PriceAlertRepository()
-        # Same database as the history it points at
+        # Alerts and details point at history rows: share its connection so
+        # one tracking run never holds two write transactions on the file.
+        self.alert_repo = alert_repo or PriceAlertRepository(self.history_repo.db)
         self.details_repo = details_repo or PriceDetailsRepository(self.history_repo.db)
 
     def track_search_results(

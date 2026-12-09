@@ -1,6 +1,7 @@
 """Tests for price tracking service."""
 
 from datetime import date, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -311,3 +312,52 @@ class TestFlexibleDateTracking:
         reopened = route_from_raw(saved, "MSP", "CUN")
         assert saved["flights"][0]["flight_number"] == "DL 2"
         assert reopened.price_cents == history.price_cents == 39900
+
+
+class TestSeparateConnections:
+    """Regression: a price drop locked the database for the next history write.
+
+    The CLI and scheduler build PriceTracker() with defaults, so each repository
+    opens its own connection to the same file. Mirror that here.
+    """
+
+    @pytest.fixture
+    def db_path(self, tmp_path, monkeypatch):
+        # Fail in 1s instead of waiting out the configured 30s busy timeout
+        fast = SimpleNamespace(
+            database=SimpleNamespace(timeout_seconds=1, get_resolved_path=lambda: "")
+        )
+        monkeypatch.setattr("flight_tickets.db.get_config", lambda: fast)
+        return str(tmp_path / "test.db")
+
+    def test_drop_then_more_routes_does_not_lock(self, db_path):
+        params = SearchParams(
+            origin="MSP",
+            destination="CUN",
+            departure_date=date(2026, 12, 30),
+            return_date=date(2027, 1, 6),
+            max_stops=0,
+        )
+
+        def routes(sun_country: int) -> list[FlightRoute]:
+            return [
+                FlightRoute(airline="Sun Country", price_cents=sun_country, stops=0),
+                FlightRoute(airline="Delta", price_cents=60000, stops=0),
+            ]
+
+        history_db, alert_db = Database(db_path), Database(db_path)
+        tracker = PriceTracker(
+            history_repo=PriceHistoryRepository(history_db),
+            alert_repo=PriceAlertRepository(alert_db),
+        )
+        tracker.track_search_results(params, routes(50000))
+
+        alerts = tracker.track_search_results(params, routes(45900))
+        history_db.close()
+        alert_db.close()
+
+        assert [a.drop_cents for a in alerts] == [4100]
+        fresh = Database(db_path)
+        saved = fresh.execute("SELECT drop_cents FROM price_alerts").fetchall()
+        fresh.close()
+        assert [row["drop_cents"] for row in saved] == [4100]

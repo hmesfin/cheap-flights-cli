@@ -371,6 +371,7 @@ class PriceAlertRepository:
                 timestamp_str,
             ),
         )
+        self.db.commit()
         alert.id = cursor.lastrowid
         return alert
 
